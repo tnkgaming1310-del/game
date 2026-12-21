@@ -1,0 +1,309 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Playfair Display', Georgia, serif;
+    --font-body: 'Source Serif 4', Georgia, serif;
+    --font-mono: 'JetBrains Mono', monospace;
+    --ink-black: #0B0A09;
+    --ash-dark: #161412;
+    --ash-panel: #1F1C18;
+    --giay-do: #EAE2D0;
+    --sepia-muted: #9E9382;
+    --vermilion: #B8251E;
+    --vermilion-bright: #D6342A;
+    --lamp-amber: #D49B42;
+  }
+
+  html,
+  body,
+  #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--ink-black);
+    color: var(--giay-do);
+    font-family: var(--font-body);
+    overflow: hidden;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-body {
+  font-family: var(--font-body);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle paper grain & woodcut edge texture via pure CSS gradients */
+.paper-giay-do {
+  background-color: #E7DEC8;
+  color: #1A1714;
+  background-image:
+    radial-gradient(rgba(30, 24, 16, 0.05) 1px, transparent 0),
+    radial-gradient(rgba(120, 95, 65, 0.06) 1px, transparent 0);
+  background-size: 24px 24px, 13px 13px;
+  background-position: 0 0, 7px 9px;
+}
+
+.ink-panel {
+  background-color: rgba(15, 13, 11, 0.94);
+  border: 2px solid #D9D0BD;
+  box-shadow: 0 0 0 3px #0B0A09, 0 18px 40px rgba(0, 0, 0, 0.75);
+}
+
+.ink-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.ink-scroll::-webkit-scrollbar-track {
+  background: rgba(255, 255, 255, 0.04);
+}
+.ink-scroll::-webkit-scrollbar-thumb {
+  background: rgba(217, 208, 189, 0.3);
+}
+.ink-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(184, 37, 30, 0.7);
+}
+
+@keyframes filmFlicker {
+  0%, 100% { opacity: 0.96; }
+  50% { opacity: 1; }
+  72% { opacity: 0.92; }
+}
+
+@keyframes dialogueSlideUp {
+  0% {
+    opacity: 0;
+    transform: translateY(22px) scale(0.985);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes portraitBreathe {
+  0%, 100% {
+    transform: translateY(0px) scale(1);
+  }
+  50% {
+    transform: translateY(-2.5px) scale(1.018);
+  }
+}
+
+@keyframes portraitTilt {
+  0%, 100% {
+    transform: translateY(0px) rotate(-0.8deg) scale(1.01);
+  }
+  50% {
+    transform: translateY(-3px) rotate(1.1deg) scale(1.028);
+  }
+}
+
+@keyframes portraitHostile {
+  0%, 100% { transform: translate(0px, 0px) scale(1.02); }
+  20% { transform: translate(-1.8px, 1px) scale(1.03); }
+  40% { transform: translate(1.8px, -1px) scale(1.02); }
+  60% { transform: translate(-1.4px, -0.8px) scale(1.035); }
+  80% { transform: translate(1.4px, 0.8px) scale(1.02); }
+}
+
+@keyframes portraitTearDrop {
+  0% { transform: translateY(0px); opacity: 0; }
+  20% { opacity: 0.95; }
+  85% { opacity: 0.85; }
+  100% { transform: translateY(14px); opacity: 0; }
+}
+
+@keyframes eyeBlink {
+  0%, 91%, 96%, 100% { transform: scaleY(0); opacity: 0; }
+  93.5% { transform: scaleY(1); opacity: 0.92; }
+}
+
+@keyframes ashFloat {
+  0% {
+    transform: translate(0px, 18px) rotate(0deg);
+    opacity: 0;
+  }
+  20% { opacity: 0.85; }
+  80% { opacity: 0.7; }
+  100% {
+    transform: translate(-18px, -78px) rotate(140deg);
+    opacity: 0;
+  }
+}
+
+@keyframes crimsonRimPulse {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(214, 52, 42, 0.35), inset 0 0 18px rgba(184, 37, 30, 0.2);
+  }
+  50% {
+    box-shadow: 0 0 16px 2px rgba(214, 52, 42, 0.55), inset 0 0 26px rgba(184, 37, 30, 0.38);
+  }
+}
+
+.animate-lamp {
+  animation: filmFlicker 4.5s infinite ease-in-out;
+}
+
+.animate-dialogue-enter {
+  animation: dialogueSlideUp 0.28s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-portrait-calm {
+  transform-origin: 50% 90%;
+  animation: portraitBreathe 3.8s ease-in-out infinite;
+}
+
+.animate-portrait-hopeful {
+  transform-origin: 50% 90%;
+  animation: portraitTilt 3.2s ease-in-out infinite;
+}
+
+.animate-portrait-hostile {
+  transform-origin: 50% 80%;
+  animation: portraitHostile 0.42s linear infinite;
+}
+
+.animate-portrait-tense {
+  transform-origin: 50% 85%;
+  animation: portraitHostile 0.9s steps(3, end) infinite;
+}
+
+.animate-portrait-tears {
+  transform-origin: 50% 90%;
+  animation: portraitBreathe 4.8s ease-in-out infinite;
+}
+
+.animate-tear-drop {
+  animation: portraitTearDrop 2.2s ease-in infinite;
+}
+
+.animate-eye-blink {
+  transform-origin: center;
+  animation: eyeBlink 3.9s ease-in-out infinite;
+}
+
+.animate-ash-float {
+  animation: ashFloat 5.2s linear infinite;
+}
+
+.animate-crimson-rim {
+  animation: crimsonRimPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes mouthTalk {
+  0%, 100% { transform: scaleY(0.28); opacity: 0.72; }
+  30% { transform: scaleY(1.0); opacity: 0.96; }
+  55% { transform: scaleY(0.5); opacity: 0.85; }
+  78% { transform: scaleY(1.12); opacity: 0.98; }
+}
+
+@keyframes portraitSpeakBob {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-2.4px); }
+}
+
+@keyframes objectiveFadeOut {
+  0% { opacity: 1; max-height: 52px; }
+  55% { opacity: 0.85; max-height: 52px; }
+  100% { opacity: 0; max-height: 0px; margin-top: 0px; padding-top: 0px; padding-bottom: 0px; overflow: hidden; }
+}
+
+@keyframes objectiveStrikeSweep {
+  0% { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+}
+
+.animate-mouth-talk {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: mouthTalk 0.24s ease-in-out infinite;
+}
+
+.animate-portrait-speaking {
+  animation: portraitSpeakBob 0.34s ease-in-out infinite;
+}
+
+.objective-fade-out {
+  animation: objectiveFadeOut 1.45s ease-in-out forwards;
+}
+
+.objective-strike-line {
+  transform-origin: left center;
+  animation: objectiveStrikeSweep 0.42s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.speaker-crimson-glow {
+  color: #FFECE6;
+  text-shadow:
+    -1px -1px 0 #8E1B16,
+    1px -1px 0 #8E1B16,
+    -1px 1px 0 #8E1B16,
+    1px 1px 0 #8E1B16,
+    0 0 10px rgba(214, 52, 42, 0.72);
+}
+
+@keyframes fadeInQuick {
+  0% { opacity: 0; transform: scale(0.985); }
+  100% { opacity: 1; transform: scale(1); }
+}
+
+@keyframes heartbeatPulse {
+  0%, 100% { transform: scale(1); }
+  22% { transform: scale(1.24); }
+  38% { transform: scale(1.06); }
+  54% { transform: scale(1.16); }
+  74% { transform: scale(1); }
+}
+
+@keyframes sceneFadeIn {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
+
+.animate-fade-in {
+  animation: fadeInQuick 0.24s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.animate-heartbeat-pulse {
+  animation: heartbeatPulse 0.9s ease-in-out infinite;
+}
+
+.animate-scene-fade {
+  animation: sceneFadeIn 0.55s ease-out forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-lamp,
+  .animate-dialogue-enter,
+  .animate-portrait-calm,
+  .animate-portrait-hopeful,
+  .animate-portrait-hostile,
+  .animate-portrait-tense,
+  .animate-portrait-tears,
+  .animate-portrait-speaking,
+  .animate-mouth-talk,
+  .animate-tear-drop,
+  .animate-eye-blink,
+  .animate-ash-float,
+  .animate-crimson-rim,
+  .objective-fade-out,
+  .objective-strike-line,
+  .animate-fade-in,
+  .animate-heartbeat-pulse {
+    animation: none;
+  }
+  .animate-scene-fade {
+    animation: none;
+    opacity: 0;
+    display: none;
+  }
+}
