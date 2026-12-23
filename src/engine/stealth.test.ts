@@ -831,7 +831,7 @@ test('buildGodotProjectTextFiles produces valid Godot 4 files with zero Godot 3 
       }
     }
   }
-  const builtinSignals = new Set(['pressed', 'value_changed', 'text_changed', 'timeout', 'toggled', 'item_selected', 'draw', 'gui_input']);
+  const builtinSignals = new Set(['pressed', 'button_down', 'button_up', 'value_changed', 'text_changed', 'timeout', 'toggled', 'item_selected', 'draw', 'gui_input']);
   for (const s of usedSignals) {
     assert.ok(declaredSignals.has(s.sig) || builtinSignals.has(s.sig), `Unknown signal ${s.sig} at ${s.path}:${s.line}`);
   }

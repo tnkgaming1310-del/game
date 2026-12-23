@@ -182,15 +182,25 @@ static func style_button(btn: Button, variant: String = "default", font_size: in
 \t\tpad_h = 10
 \t\tpad_v = 8
 \telif variant == "frameless_primary":
-\t\tn_bg = COL_CRIMSON
-\t\tn_bd = COL_CRIMSON
-\t\th_bg = COL_CRIMSON_LIGHT
-\t\th_bd = COL_PAPER
-\t\tp_bg = COL_CRIMSON_DARK
-\t\tfg = COL_PAPER
-\t\tbw = 0
-\t\tpad_h = 10
-\t\tpad_v = 8
+\t\tvar fp_n := make_style(Color(0.0, 0.0, 0.0, 0.0), COL_CRIMSON, 0, 14, 8, 0)
+\t\tfp_n.border_width_left = 6
+\t\tvar fp_h := make_style(COL_CRIMSON, COL_PAPER, 0, 14, 8, 0)
+\t\tfp_h.border_width_left = 6
+\t\tvar fp_p := make_style(COL_CRIMSON_DARK, COL_GOLD_LIGHT, 0, 14, 8, 0)
+\t\tfp_p.border_width_left = 6
+\t\tvar fp_d := make_style(Color(0.0, 0.0, 0.0, 0.0), Color(0.62, 0.58, 0.51, 0.30), 0, 14, 8, 0)
+\t\tfp_d.border_width_left = 4
+\t\tbtn.add_theme_stylebox_override("normal", fp_n)
+\t\tbtn.add_theme_stylebox_override("hover", fp_h)
+\t\tbtn.add_theme_stylebox_override("pressed", fp_p)
+\t\tbtn.add_theme_stylebox_override("focus", fp_h)
+\t\tbtn.add_theme_stylebox_override("disabled", fp_d)
+\t\tbtn.add_theme_color_override("font_color", COL_PAPER)
+\t\tbtn.add_theme_color_override("font_hover_color", COL_PAPER)
+\t\tbtn.add_theme_color_override("font_pressed_color", COL_GOLD_LIGHT)
+\t\tbtn.add_theme_color_override("font_disabled_color", Color(0.62, 0.58, 0.51, 0.40))
+\t\tbtn.add_theme_font_size_override("font_size", font_size)
+\t\treturn
 
 \tbtn.add_theme_stylebox_override("normal", make_style(n_bg, n_bd, bw, pad_h, pad_v, 0 if variant.begins_with("frameless") else 2))
 \tbtn.add_theme_stylebox_override("hover", make_style(h_bg, h_bd, bw, pad_h, pad_v, 0 if variant.begins_with("frameless") else 2))
@@ -264,6 +274,8 @@ const CH1_DEFAULT_FLAGS: Dictionary = {
 \t"passedWatcherCh1": false,
 \t"passedCheckpointCh1": false,
 \t"printerUnlockedCh1": false,
+\t"sideQuest_SabotageInProgress": false,
+\t"sideQuest_SabotageDone": false,
 }
 
 const CH2_DEFAULT_FLAGS: Dictionary = {
@@ -273,6 +285,9 @@ const CH2_DEFAULT_FLAGS: Dictionary = {
 \t"persuadedMarket": false,
 \t"persuadedSchool": false,
 \t"heartbeatDoneCh2": false,
+\t"sideQuest_CourierRescued": false,
+\t"sideQuest_FoodDonated": false,
+\t"sideQuest_CipherSolved": false,
 }
 
 const CH3_DEFAULT_FLAGS: Dictionary = {
@@ -339,6 +354,8 @@ var bgm_enabled: bool = true
 var bgm_volume: float = 0.48
 var whisper_enabled: bool = true
 var whisper_volume: float = 0.72
+var touch_controls_enabled: bool = false
+var device_selected: bool = false
 
 var checkpoint: Dictionary = {}
 
@@ -400,6 +417,8 @@ func _load_settings() -> void:
 \t\t\tbgm_volume = clampf(float(s.get("bgmVolume", 0.48)), 0.0, 1.0)
 \t\t\twhisper_enabled = bool(s.get("whisperEnabled", true))
 \t\t\twhisper_volume = clampf(float(s.get("whisperVolume", 0.72)), 0.0, 1.0)
+\t\t\ttouch_controls_enabled = bool(s.get("touchControlsEnabled", false))
+\t\t\tdevice_selected = bool(s.get("deviceSelected", false))
 
 func save_settings() -> void:
 \tnight_gamma = clampf(night_gamma, 0.55, 1.25)
@@ -415,6 +434,8 @@ func save_settings() -> void:
 \t\t"bgmVolume": bgm_volume,
 \t\t"whisperEnabled": whisper_enabled,
 \t\t"whisperVolume": whisper_volume,
+\t\t"touchControlsEnabled": touch_controls_enabled,
+\t\t"deviceSelected": device_selected,
 \t}
 \tvar f: FileAccess = FileAccess.open("user://settings.json", FileAccess.WRITE)
 \tif f != null:
@@ -1139,6 +1160,8 @@ var scarf_trail: Array[Vector2] = []
 var dust_puffs: Array = []
 var _step_accum: float = 0.0
 var cam: Camera2D = null
+var touch_move_vec: Vector2 = Vector2.ZERO
+var touch_breath_held: bool = false
 
 func _ready() -> void:
 \tcollision_layer = 2
@@ -1153,6 +1176,7 @@ func _ready() -> void:
 
 \t# Lock camera dead-center on player at tight intimate Web zoom (1.95x desktop / 1.60x narrow)
 \tcam = Camera2D.new()
+\tcam.name = "Camera2D"
 \tcam.position_smoothing_enabled = false
 \tvar vp_w: float = get_viewport().get_visible_rect().size.x if get_viewport() != null else 1280.0
 \tvar z: float = 1.6 if vp_w < 768.0 else 1.95
@@ -1197,14 +1221,16 @@ func _physics_process(delta: float) -> void:
 \t\tdir.x -= 1.0
 \tif Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
 \t\tdir.x += 1.0
+\tif dir == Vector2.ZERO and touch_move_vec.length_squared() > 0.01:
+\t\tdir = touch_move_vec
 
 \tvar is_moving: bool = dir.length_squared() > 0.0
-\tif is_moving:
+\tif is_moving and dir.length_squared() > 1.0:
 \t\tdir = dir.normalized()
 
 \tvar shift_held: bool = Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_SHIFT)
 \tvar ctrl_held: bool = Input.is_physical_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_CTRL)
-\tvar space_held: bool = Input.is_physical_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_SPACE)
+\tvar space_held: bool = Input.is_physical_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_SPACE) or touch_breath_held
 \tvar q_down: bool = Input.is_physical_key_pressed(KEY_Q) or Input.is_key_pressed(KEY_Q)
 \tif q_down and not _q_was_down:
 \t\tsilent_hide = not silent_hide
@@ -1496,6 +1522,9 @@ var detect_cooldown: float = 0.0
 var is_night_room: bool = true
 var room_w: float = 1280.0
 var room_h: float = 720.0
+var safe_zone_center: Vector2 = Vector2(-9999.0, -9999.0)
+var safe_zone_radius: float = 0.0
+var _smoke_time: float = 0.0
 var _rng := RandomNumberGenerator.new()
 
 func setup(data: Dictionary, wall_rects: Array[Rect2], player_node: Node2D, p_is_night: bool = true, p_rw: float = 1280.0, p_rh: float = 720.0) -> void:
@@ -1598,6 +1627,10 @@ func _process(delta: float) -> void:
 \tstep_pulse = maxf(0.0, step_pulse - delta * 3.0)
 
 \tif active and waypoints.size() > 0:
+\t\t_smoke_time += delta
+\t\tvar sabotage_mul: float = 0.8 if GameState.has_flag("sideQuest_SabotageInProgress") else 1.0
+\t\tvar food_done: bool = GameState.has_flag("sideQuest_FoodDonated")
+\t\tvar eff_speed: float = patrol_speed * sabotage_mul
 \t\tvar prev_pos: Vector2 = position
 \t\tsmoke_cooldown = maxf(0.0, smoke_cooldown - delta)
 \t\tif ai_state == "lost_sight":
@@ -1617,7 +1650,7 @@ func _process(delta: float) -> void:
 \t\t\tvar to_a: Vector2 = alert_target - position
 \t\t\tif to_a.length() > 18.0:
 \t\t\t\tfacing = to_a.angle()
-\t\t\t\t_try_step(position + to_a.normalized() * (patrol_speed * 1.12 * delta))
+\t\t\t\t_try_step(position + to_a.normalized() * (eff_speed * 1.12 * delta))
 \t\t\telse:
 \t\t\t\talert_timer = 0.0
 \t\t\t\tai_state = "lost_sight"
@@ -1627,27 +1660,27 @@ func _process(delta: float) -> void:
 \t\t\tfacing += sin(pause_timer * 2.5) * delta * 0.85
 \t\telif smoke_cooldown <= 0.0 and walls.size() > 0:
 \t\t\tai_state = "smoke_break"
-\t\t\tpause_timer = 2.6
-\t\t\tsmoke_cooldown = 14.0
+\t\t\tpause_timer = 1.8 if food_done else 2.6
+\t\t\tsmoke_cooldown = 16.0 if food_done else 14.0
 \t\telif walls.size() > 0:
 \t\t\tai_state = "suspicious" if warning_level > 0.3 else "patrol"
 \t\t\tcorridor_timer -= delta
-\t\t\tvar next_p: Vector2 = position + Vector2.from_angle(corridor_angle) * (patrol_speed * delta)
+\t\t\tvar next_p: Vector2 = position + Vector2.from_angle(corridor_angle) * (eff_speed * delta)
 \t\t\tif corridor_timer <= 0.0 or not _try_step(next_p):
 \t\t\t\tcorridor_angle = _choose_corridor_angle()
 \t\t\t\tcorridor_timer = _rng.randf_range(1.6, 3.8)
-\t\t\t\tpause_timer = _rng.randf_range(0.45, 1.15)
+\t\t\t\tpause_timer = _rng.randf_range(0.32, 0.75) if food_done else _rng.randf_range(0.45, 1.15)
 \t\t\tfacing = lerp_angle(facing, corridor_angle, minf(1.0, delta * 5.0))
 \t\telse:
 \t\t\tvar target: Vector2 = waypoints[wp_index]
 \t\t\tvar diff: Vector2 = target - position
-\t\t\tif diff.length() <= maxf(4.0, patrol_speed * delta):
+\t\t\tif diff.length() <= maxf(4.0, eff_speed * delta):
 \t\t\t\tposition = target
 \t\t\t\twp_index = (wp_index + 1) % waypoints.size()
-\t\t\t\tpause_timer = pause_at_wp
+\t\t\t\tpause_timer = pause_at_wp * (0.65 if food_done else 1.0)
 \t\t\telse:
 \t\t\t\tfacing = diff.angle()
-\t\t\t\tposition += diff.normalized() * (patrol_speed * delta)
+\t\t\t\tposition += diff.normalized() * (eff_speed * delta)
 \t\t_step_accum += position.distance_to(prev_pos)
 \t\tif _step_accum >= 34.0:
 \t\t\t_step_accum = 0.0
@@ -1667,7 +1700,8 @@ func _process(delta: float) -> void:
 \t\tvar p_noise: float = float(p_noise_v) if (p_noise_v is float or p_noise_v is int) else 0.0
 \t\tvar p_shadow: bool = bool(player_ref.get("in_shadow"))
 \t\tvar p_hold: bool = bool(player_ref.get("holding_breath"))
-\t\tvar p_silent: bool = bool(player_ref.get("silent_hide"))
+\t\tvar in_safe_zone: bool = (safe_zone_radius > 0.0 and player_ref.global_position.distance_to(safe_zone_center) <= safe_zone_radius)
+\t\tvar p_silent: bool = bool(player_ref.get("silent_hide")) or in_safe_zone
 \t\tvar p_stamina_v: Variant = player_ref.get("breath_stamina")
 \t\tvar p_stamina: float = float(p_stamina_v) if (p_stamina_v is float or p_stamina_v is int) else 0.0
 \t\tvar p_hidden: bool = p_silent or (p_shadow and p_hold and (not p_moving) and (p_stamina > 0.02))
@@ -1751,11 +1785,19 @@ func _draw() -> void:
 \tdraw_circle(Vector2.ZERO, 12.0, fill_c)
 \tdraw_arc(Vector2.ZERO, 12.0, 0.0, TAU, 24, Color(0.722, 0.145, 0.118, 1.0), 2.0)
 
-\t# Alert indicator
+\t# Multi-state overhead alert indicator
 \tvar show_q: bool = (player_ref != null and position.distance_to(player_ref.global_position) < fov_range * 1.15)
-\tif alert_timer > 0.0 or detection_ratio > 0.35:
+\tif ai_state == "smoke_break":
+\t\tvar wisp_y: float = fmod(_smoke_time * 16.0, 18.0)
+\t\tvar wisp_a: float = maxf(0.10, 0.55 - wisp_y / 28.0)
+\t\tdraw_circle(Vector2(7.0 + sin(_smoke_time * 4.0) * 3.0, -12.0 - wisp_y), 3.2, Color(0.843, 0.831, 0.800, wisp_a))
+\t\tdraw_circle(Vector2(4.0 + cos(_smoke_time * 3.5) * 4.0, -18.0 - wisp_y * 0.7), 2.4, Color(0.843, 0.831, 0.800, wisp_a))
+\t\tdraw_string(ThemeDB.fallback_font, Vector2(-12, -19), "~", HORIZONTAL_ALIGNMENT_CENTER, 24.0, 14, Color(0.788, 0.745, 0.659, 1.0))
+\telif detection_ratio > 0.35:
 \t\tdraw_string(ThemeDB.fallback_font, Vector2(-12, -20), "!", HORIZONTAL_ALIGNMENT_CENTER, 24.0, 16, Color(0.839, 0.204, 0.165, 1.0))
-\telif show_q:
+\telif ai_state == "investigate" or alert_timer > 0.0:
+\t\tdraw_string(ThemeDB.fallback_font, Vector2(-14, -20), "?!", HORIZONTAL_ALIGNMENT_CENTER, 28.0, 15, Color(0.839, 0.204, 0.165, 1.0))
+\telif ai_state == "suspicious" or ai_state == "lost_sight" or show_q:
 \t\tdraw_string(ThemeDB.fallback_font, Vector2(-12, -19), "?", HORIZONTAL_ALIGNMENT_CENTER, 24.0, 13, Color(0.831, 0.608, 0.259, 1.0))
 `;
 }
@@ -1797,6 +1839,14 @@ var time_sec: float = 0.0
 var chat_timer: float = 0.0
 var chat_cooldown: float = 4.0
 var chat_line: String = ""
+var step_pulse: float = 0.0
+var _step_accum: float = 0.0
+var is_recruit: bool = false
+var recruit_stage: String = "idle"
+var recruit_delay: float = 0.0
+var recruit_leader_pos: Vector2 = Vector2.ZERO
+var recruit_flag_pos: Vector2 = Vector2.ZERO
+var recruit_exit_pos: Vector2 = Vector2.ZERO
 var player_ref: Node2D = null
 var rng := RandomNumberGenerator.new()
 
@@ -1844,10 +1894,65 @@ func _pick_wander_target() -> void:
 \t\t\ttarget_pos = cand
 \t\t\treturn
 
+func setup_recruit(start_pos: Vector2, leader_pos: Vector2, flag_pos: Vector2, exit_pos: Vector2, p_color: Color, delay_sec: float, player_node: Node2D = null) -> void:
+\trng.randomize()
+\tplayer_ref = player_node
+\tis_recruit = true
+\trecruit_stage = "wait"
+\trecruit_delay = delay_sec
+\trecruit_leader_pos = leader_pos
+\trecruit_flag_pos = flag_pos
+\trecruit_exit_pos = exit_pos
+\trole = "youth"
+\trole_color = p_color
+\thas_red_flag = false
+\twalk_speed = 68.0
+\tposition = start_pos
+\thome_pos = start_pos
+\ttarget_pos = leader_pos
+\tphase = rng.randf_range(0.0, TAU)
+\tchat_cooldown = 999.0
+\tqueue_redraw()
+
 func _process(delta: float) -> void:
-\tif player_ref != null and is_instance_valid(player_ref) and position.distance_to(player_ref.global_position) > 320.0:
-\t\treturn
+\tstep_pulse = maxf(0.0, step_pulse - delta * 3.0)
 \ttime_sec += delta
+\tif is_recruit:
+\t\tif recruit_stage == "wait":
+\t\t\trecruit_delay -= delta
+\t\t\tif recruit_delay <= 0.0:
+\t\t\t\trecruit_stage = "to_leader"
+\t\t\t\tchat_line = "Cho tôi gia nhập đoàn!"
+\t\t\t\tchat_timer = 2.6
+\t\telif recruit_stage == "to_leader":
+\t\t\t_move_recruit_toward(recruit_leader_pos, delta)
+\t\t\tif position.distance_to(recruit_leader_pos) <= 22.0:
+\t\t\t\trecruit_stage = "to_flag"
+\t\t\t\tchat_line = "Ra nhận cờ đỏ sao vàng!"
+\t\t\t\tchat_timer = 2.4
+\t\telif recruit_stage == "to_flag":
+\t\t\t_move_recruit_toward(recruit_flag_pos, delta)
+\t\t\tif position.distance_to(recruit_flag_pos) <= 22.0:
+\t\t\t\thas_red_flag = true
+\t\t\t\trecruit_stage = "march_out"
+\t\t\t\tchat_line = "Tiến về Tràng Tiền!"
+\t\t\t\tchat_timer = 2.6
+\t\telif recruit_stage == "march_out":
+\t\t\t_move_recruit_toward(recruit_exit_pos, delta)
+\t\t\tif position.distance_to(recruit_exit_pos) <= 18.0:
+\t\t\t\tposition = home_pos
+\t\t\t\thas_red_flag = false
+\t\t\t\trecruit_stage = "wait"
+\t\t\t\trecruit_delay = rng.randf_range(2.5, 6.0)
+\t\tif chat_timer > 0.0:
+\t\t\tchat_timer -= delta
+\t\t\tif chat_timer <= 0.0:
+\t\t\t\tchat_line = ""
+\t\tqueue_redraw()
+\t\treturn
+
+\tif player_ref != null and is_instance_valid(player_ref) and position.distance_to(player_ref.global_position) > 360.0:
+\t\treturn
 \tif chat_timer > 0.0:
 \t\tchat_timer -= delta
 \t\tif chat_timer <= 0.0:
@@ -1864,6 +1969,7 @@ func _process(delta: float) -> void:
 \t\tif pause_timer > 0.0:
 \t\t\tpause_timer -= delta
 \t\telse:
+\t\t\tvar prev_p: Vector2 = position
 \t\t\tvar diff: Vector2 = target_pos - position
 \t\t\tif diff.length() <= maxf(4.0, walk_speed * delta):
 \t\t\t\tpause_timer = rng.randf_range(1.1, 2.8)
@@ -1880,7 +1986,22 @@ func _process(delta: float) -> void:
 \t\t\t\telse:
 \t\t\t\t\tposition = next_p
 \t\t\t\t\tbob_phase += delta * 8.0
+\t\t\t\t\t_step_accum += position.distance_to(prev_p)
+\t\t\t\t\tif _step_accum >= 44.0:
+\t\t\t\t\t\t_step_accum = 0.0
+\t\t\t\t\t\tstep_pulse = 1.0
 \tqueue_redraw()
+
+func _move_recruit_toward(dest: Vector2, delta: float) -> void:
+\tvar prev_p: Vector2 = position
+\tvar d: Vector2 = dest - position
+\tif d.length() > 2.0:
+\t\tposition += d.normalized() * minf(d.length(), walk_speed * delta)
+\t\tbob_phase += delta * 9.5
+\t\t_step_accum += position.distance_to(prev_p)
+\t\tif _step_accum >= 44.0:
+\t\t\t_step_accum = 0.0
+\t\t\tstep_pulse = 1.0
 
 func _emotion_offset() -> Vector2:
 \tif emotion == "fear":
@@ -1941,6 +2062,7 @@ signal stance_changed(stance: String, noise_level: float, holding_breath: bool, 
 signal pasting_changed(label: String, progress: float)
 signal minimap_updated(data: Dictionary)
 signal detection_updated(ratio: float, silent: bool)
+signal guard_spotted_for_heartbeat(guard_label: String)
 
 @export var room_id: String = "ch1_gac_tro"
 @export var standalone_preview: bool = false
@@ -1992,6 +2114,7 @@ var hazard_list: Array = []
 var prop_list: Array = []
 var poster_list: Array = []
 var guard_nodes: Array = []
+var ambient_npc_nodes: Array = []
 var player: CharacterBody2D = null
 var nearby_target: Dictionary = {}
 var hovered_target_id: String = ""
@@ -2004,6 +2127,10 @@ var _obj_target: Dictionary = {}
 
 var _tick_accum: float = 0.0
 var _paste_sfx_accum: float = 0.0
+var _distract_cooldown: float = 0.0
+var _noise_ripple: Dictionary = {}
+var _intro_brighten_active: bool = false
+var _intro_brighten_prog: float = 1.0
 
 # Poster pasting timer
 var pasting_active: bool = false
@@ -2063,6 +2190,8 @@ func _ready() -> void:
 \t\t\tlocal_hud.skip_map_pressed.connect(_on_standalone_skip)
 \t\t\tlocal_hud.route_map_pressed.connect(_on_standalone_route_open)
 \t\t\tlocal_hud.pause_toggled.connect(set_input_blocked)
+\t\t\tlocal_hud.heartbeat_won.connect(_on_standalone_hb_won)
+\t\t\tlocal_hud.heartbeat_failed.connect(_on_standalone_hb_failed)
 \t\t\tstance_changed.connect(local_hud.update_stance)
 \t\t\tpasting_changed.connect(local_hud.update_pasting)
 \t\tencounter_triggered.connect(_on_standalone_encounter)
@@ -2111,7 +2240,33 @@ func _on_player_stance_changed(st: String, nl: float, hb: bool, bs: float) -> vo
 
 func _on_guard_caught(lbl: String) -> void:
 \tSoundEngine.play_sfx("alert")
-\tGameState.handle_guard_caught(lbl)
+\tif standalone_preview and local_hud != null:
+\t\tset_input_blocked(true)
+\t\tlocal_hud.start_heartbeat_duel(lbl)
+\telse:
+\t\tguard_spotted_for_heartbeat.emit(lbl)
+
+func _on_standalone_hb_won() -> void:
+\tset_input_blocked(false)
+\ton_heartbeat_won_relief()
+
+func _on_standalone_hb_failed(reason: Dictionary) -> void:
+\tGameState.game_over_requested.emit(reason)
+
+func on_heartbeat_won_relief() -> void:
+\tfor g in guard_nodes:
+\t\tif is_instance_valid(g):
+\t\t\tg.detect_cooldown = 2.4
+\t\t\tg.detection_timer = 0.0
+\t\t\tg.detection_ratio = 0.0
+\t\t\tif player != null and g.position.distance_to(player.global_position) < 280.0:
+\t\t\t\tg.ai_state = "lost_sight"
+\t\t\t\tg.lost_sight_timer = 2.2
+\t\t\t\tg.alert_timer = 0.0
+
+func start_intro_brighten() -> void:
+\t_intro_brighten_active = true
+\t_intro_brighten_prog = 0.0
 
 func _build_fog_layer() -> void:
 \tfog_layer = CanvasLayer.new()
@@ -2185,6 +2340,9 @@ func _draw_danger_border() -> void:
 \tvar lw: float = 4.0 if is_danger else 2.0
 \tdanger_border.draw_rect(Rect2(8.0, 8.0, maxf(0.0, vp.x - 16.0), maxf(0.0, vp.y - 16.0)), col, false, lw)
 \t_draw_objective_edge_arrow(vp)
+\tif _intro_brighten_active:
+\t\tvar fade_a: float = pow(1.0 - clampf(_intro_brighten_prog, 0.0, 1.0), 1.6)
+\t\tdanger_border.draw_rect(Rect2(0.0, 0.0, vp.x, vp.y), Color(0.024, 0.020, 0.018, fade_a), true)
 
 func _draw_objective_edge_arrow(vp: Vector2) -> void:
 \tif _obj_target.is_empty() or input_blocked or player == null:
@@ -2265,6 +2423,11 @@ func set_camera_active(enabled: bool) -> void:
 \tif player != null and player.has_method("set_camera_active"):
 \t\tplayer.set_camera_active(enabled)
 
+func set_touch_input(vec: Vector2, breath_held: bool) -> void:
+\tif player != null:
+\t\tplayer.touch_move_vec = vec
+\t\tplayer.touch_breath_held = breath_held
+
 func set_input_blocked(blocked: bool) -> void:
 \tinput_blocked = blocked
 \tif player != null:
@@ -2284,6 +2447,9 @@ func build_room(id: String, spawn_pos: Vector2) -> void:
 \tprop_list.clear()
 \tposter_list.clear()
 \tguard_nodes.clear()
+\tambient_npc_nodes.clear()
+\t_noise_ripple = {}
+\t_distract_cooldown = 0.0
 \tnearby_target = {}
 \thovered_target_id = ""
 \trumor_timer = 0.0
@@ -2349,6 +2515,15 @@ func build_room(id: String, spawn_pos: Vector2) -> void:
 \tadd_child(player)
 \tplayer.set_camera_active(visible)
 
+\t# Locate optional p2_sq_courier 60px safe-zone
+\tvar courier_pos := Vector2(-9999.0, -9999.0)
+\tvar courier_r: float = 0.0
+\tfor pr_raw in prop_list:
+\t\tif pr_raw is Dictionary and str(pr_raw.get("id", "")) == "p2_sq_courier":
+\t\t\tcourier_pos = Vector2(float(pr_raw.get("x", 0.0)) + float(pr_raw.get("w", 40.0)) * 0.5, float(pr_raw.get("y", 0.0)) + float(pr_raw.get("h", 40.0)) * 0.5)
+\t\t\tcourier_r = 60.0
+\t\t\tbreak
+
 \t# Guards
 \tvar raw_g_v: Variant = room_data.get("guards", [])
 \tif raw_g_v is Array:
@@ -2359,6 +2534,8 @@ func build_room(id: String, spawn_pos: Vector2) -> void:
 \t\t\tg.z_index = 3
 \t\t\tadd_child(g)
 \t\t\tg.setup(g_raw, wall_rects, player, is_night, rw, rh)
+\t\t\tg.safe_zone_center = courier_pos
+\t\t\tg.safe_zone_radius = courier_r
 \t\t\tg.active = not input_blocked
 \t\t\tg.player_caught.connect(_on_guard_caught)
 \t\t\tguard_nodes.append(g)
@@ -2366,12 +2543,40 @@ func build_room(id: String, spawn_pos: Vector2) -> void:
 \tif player != null:
 \t\tplayer.has_guards = not guard_nodes.is_empty()
 
-\t# Ambient NPCs (free-roam wandering + speech bubbles)
+\t# Ambient NPCs (free-roam wandering + speech bubbles + proximity footsteps)
 \tfor n_raw in room_data.get("ambientNpcs", []):
 \t\tvar npc: Node2D = AmbientNpcScript.new()
 \t\tnpc.z_index = 2
 \t\tadd_child(npc)
 \t\tnpc.setup(n_raw, wall_rects, rw, rh, is_night, player)
+\t\tambient_npc_nodes.append(npc)
+
+\t# Chapter 3 column assembly: animated recruits joining leader & grabbing red star flags
+\tif id == "ch3_xuat_quan":
+\t\tvar leader_pos := Vector2(640.0, 320.0)
+\t\tvar flag_pos := Vector2(820.0, 310.0)
+\t\tfor pr_raw in prop_list:
+\t\t\tif pr_raw is Dictionary:
+\t\t\t\tvar pk: String = str(pr_raw.get("kind", ""))
+\t\t\t\tvar pid_k: String = str(pr_raw.get("id", ""))
+\t\t\t\tif pk == "flag_stack":
+\t\t\t\t\tflag_pos = Vector2(float(pr_raw.get("x", 820.0)) + float(pr_raw.get("w", 40.0)) * 0.5, float(pr_raw.get("y", 310.0)) + float(pr_raw.get("h", 40.0)) * 0.5)
+\t\t\t\telif pid_k.find("leader") != -1 or pk == "npc":
+\t\t\t\t\tleader_pos = Vector2(float(pr_raw.get("x", 640.0)) + float(pr_raw.get("w", 40.0)) * 0.5, float(pr_raw.get("y", 320.0)) + float(pr_raw.get("h", 40.0)) * 0.5)
+\t\tvar r_colors: Array[Color] = [
+\t\t\tColor(0.553, 0.510, 0.447, 1.0),
+\t\t\tColor(0.451, 0.510, 0.553, 1.0),
+\t\t\tColor(0.620, 0.478, 0.357, 1.0),
+\t\t\tColor(0.490, 0.431, 0.380, 1.0),
+\t\t]
+\t\tfor ri in range(4):
+\t\t\tvar rnpc: Node2D = AmbientNpcScript.new()
+\t\t\trnpc.z_index = 2
+\t\t\tadd_child(rnpc)
+\t\t\tvar sx_r: float = 140.0 + float(ri % 2) * 56.0
+\t\t\tvar sy_r: float = 180.0 + float(ri) * 86.0
+\t\t\trnpc.setup_recruit(Vector2(sx_r, sy_r), leader_pos + Vector2(-24.0, float(ri - 1) * 18.0), flag_pos, Vector2(rw - 70.0, sy_r), r_colors[ri], 0.8 + float(ri) * 2.1, player)
+\t\t\tambient_npc_nodes.append(rnpc)
 
 \tif not explored_by_room.has(id):
 \t\texplored_by_room[id] = {}
@@ -2433,6 +2638,24 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 \tpulse_time += delta
+\tif _distract_cooldown > 0.0:
+\t\t_distract_cooldown = maxf(0.0, _distract_cooldown - delta)
+\tif not _noise_ripple.is_empty():
+\t\t_noise_ripple["age"] = float(_noise_ripple.get("age", 0.0)) + delta
+\t\tif float(_noise_ripple["age"]) >= float(_noise_ripple.get("duration", 1.4)):
+\t\t\t_noise_ripple = {}
+\tif _intro_brighten_active:
+\t\t_intro_brighten_prog = minf(1.0, _intro_brighten_prog + delta / 1.4)
+\t\tif player != null:
+\t\t\tvar cam_n: Camera2D = player.cam if player.cam != null else (player.get_node_or_null("Camera2D") as Camera2D)
+\t\t\tif cam_n != null:
+\t\t\t\tvar vp_w: float = get_viewport_rect().size.x
+\t\t\t\tvar base_z: float = 1.6 if vp_w < 768.0 else 1.95
+\t\t\t\tvar e: float = 1.0 - pow(1.0 - _intro_brighten_prog, 3.0)
+\t\t\t\tvar z_cur: float = lerpf(base_z * 0.56, base_z, e)
+\t\t\t\tcam_n.zoom = Vector2(z_cur, z_cur)
+\t\tif _intro_brighten_prog >= 1.0:
+\t\t\t_intro_brighten_active = false
 \tif player == null or room_data.is_empty():
 \t\treturn
 \tif visible and not input_blocked:
@@ -2516,19 +2739,43 @@ func _process(delta: float) -> void:
 \tif local_hud != null:
 \t\tlocal_hud.set_detection_state(_max_det_ratio, p_silent_now)
 
-\t# Drive water proximity ambience from river/lake scenery props
+\t# Proximity footsteps for walking ambient NPCs & recruits
+\tfor npc in ambient_npc_nodes:
+\t\tif is_instance_valid(npc) and float(npc.step_pulse) > 0.92:
+\t\t\tvar nd: float = ppos.distance_to(npc.position)
+\t\t\tif nd < 360.0:
+\t\t\t\tnpc.step_pulse = 0.88
+\t\t\t\tvar nvol: float = pow(clampf(1.0 - nd / 360.0, 0.0, 1.0), 1.6) * 0.55
+\t\t\t\tSoundEngine.play_sfx_vol("step_npc", nvol, randf_range(0.92, 1.08))
+
+\t# Drive water proximity ambience & collect minimap water rects
 \tvar min_water_d: float = 9999.0
+\tvar water_rects: Array = []
 \tvar scenery_v: Variant = room_data.get("scenery", [])
 \tif scenery_v is Array:
 \t\tfor sc_item in scenery_v:
 \t\t\tif sc_item is Dictionary and str(sc_item.get("kind", "")) == "river":
-\t\t\t\tvar wx: float = clampf(ppos.x, float(sc_item.get("x", 0.0)), float(sc_item.get("x", 0.0)) + float(sc_item.get("w", 0.0)))
-\t\t\t\tvar wy: float = clampf(ppos.y, float(sc_item.get("y", 0.0)), float(sc_item.get("y", 0.0)) + float(sc_item.get("h", 0.0)))
+\t\t\t\tvar wr := Rect2(float(sc_item.get("x", 0.0)), float(sc_item.get("y", 0.0)), float(sc_item.get("w", 0.0)), float(sc_item.get("h", 0.0)))
+\t\t\t\twater_rects.append(wr)
+\t\t\t\tvar wx: float = clampf(ppos.x, wr.position.x, wr.end.x)
+\t\t\t\tvar wy: float = clampf(ppos.y, wr.position.y, wr.end.y)
 \t\t\t\tvar wd: float = ppos.distance_to(Vector2(wx, wy))
 \t\t\t\tif wd < min_water_d:
 \t\t\t\t\tmin_water_d = wd
 \tvar water_vol: float = pow(clampf(1.0 - min_water_d / 300.0, 0.0, 1.0), 1.35) if min_water_d < 300.0 else 0.0
 \tSoundEngine.set_water_proximity(water_vol)
+
+\t# Collect distract props & secret cipher door ping for live-only circular minimap
+\tvar distract_pts: Array = []
+\tvar secret_ping := Vector2(-1.0, -1.0)
+\tvar cipher_solved: bool = GameState.has_flag("sideQuest_CipherSolved")
+\tfor pr_m in prop_list:
+\t\tif pr_m is Dictionary:
+\t\t\tvar pk_m: String = str(pr_m.get("kind", ""))
+\t\t\tif pk_m == "distract":
+\t\t\t\tdistract_pts.append(Vector2(float(pr_m.get("x", 0.0)) + float(pr_m.get("w", 32.0)) * 0.5, float(pr_m.get("y", 0.0)) + float(pr_m.get("h", 32.0)) * 0.5))
+\t\t\telif cipher_solved and str(pr_m.get("id", "")) == "secret_door_cipher":
+\t\t\t\tsecret_ping = Vector2(float(pr_m.get("x", 0.0)) + float(pr_m.get("w", 40.0)) * 0.5, float(pr_m.get("y", 0.0)) + float(pr_m.get("h", 40.0)) * 0.5)
 
 \t# Live-only minimap sight radius (NO persistent fog-of-war memory; smaller at night)
 \tvar is_night_rm: bool = bool(room_data.get("isNight", true))
@@ -2545,8 +2792,11 @@ func _process(delta: float) -> void:
 \t\t"sight_r": mm_sight_r,
 \t\t"is_night": is_night_rm,
 \t\t"walls": wall_rects,
+\t\t"waters": water_rects,
+\t\t"distracts": distract_pts,
 \t\t"guards": visible_guards,
 \t\t"obj": obj_vec,
+\t\t"secret_ping": secret_ping,
 \t}
 \tminimap_updated.emit(mm_data)
 \tif local_hud != null:
@@ -2675,6 +2925,36 @@ func trigger_nearby() -> void:
 \t\treturn
 
 \tvar kind: String = str(d.get("kind", ""))
+\tif kind == "distract":
+\t\tif _distract_cooldown > 0.0:
+\t\t\tGameState.toast_requested.emit("Đợi một chút trước khi gõ lại vật gây tiếng động.")
+\t\t\treturn
+\t\t_distract_cooldown = 2.2
+\t\tvar dc := Vector2(float(d.get("x", 0.0)) + float(d.get("w", 32.0)) * 0.5, float(d.get("y", 0.0)) + float(d.get("h", 32.0)) * 0.5)
+\t\tvar drad: float = float(d.get("distractRadius", 440.0))
+\t\tSoundEngine.play_sfx("distract_clatter")
+\t\t_noise_ripple = {"x": dc.x, "y": dc.y, "age": 0.0, "duration": 1.5, "max_r": minf(280.0, drad * 0.62)}
+\t\tvar near_g: Node2D = null
+\t\tvar near_d: float = drad
+\t\tfor g in guard_nodes:
+\t\t\tif is_instance_valid(g):
+\t\t\t\tvar gd: float = g.position.distance_to(dc)
+\t\t\t\tif gd <= near_d:
+\t\t\t\t\tnear_d = gd
+\t\t\t\t\tnear_g = g
+\t\tif near_g != null:
+\t\t\tnear_g.alert_to(dc)
+\t\tGameState.toast_requested.emit("Keng! Tiếng động từ \\"%s\\" đã đánh lạc hướng lính tuần!" % str(d.get("label", "")))
+\t\treturn
+\tif kind == "secret_door":
+\t\tif not GameState.has_flag("sideQuest_CipherSolved"):
+\t\t\tSoundEngine.play_sfx("door_locked")
+\t\t\tGameState.toast_requested.emit(str(d.get("lockedMessage", "Cánh cửa mật đang khóa chặt. Cần giải mật thư ở quán trà!")))
+\t\t\treturn
+\t\tvar seid: String = str(d.get("encounterId", ""))
+\t\tif seid != "" and GameState.encounters.has(seid):
+\t\t\tencounter_triggered.emit(seid)
+\t\treturn
 \tif kind == "door":
 \t\tif GameState.is_door_locked(d):
 \t\t\tSoundEngine.play_sfx("door_locked")
@@ -3039,7 +3319,7 @@ func _draw() -> void:
 \t\telse:
 \t\t\tdraw_rect(Rect2(hc.x - 16.0, hc.y - 8.0, 32.0, 14.0), Color(0.169, 0.149, 0.133, 1.0), true)
 
-\t# 6. Poster Spots
+\t# 6. Flush wall-mounted poster strips (vertical vs horizontal parity)
 \tfor s_raw in poster_list:
 \t\tvar sp: Dictionary = s_raw
 \t\tvar sr := Rect2(float(sp.get("x", 0)), float(sp.get("y", 0)), float(sp.get("w", 44)), float(sp.get("h", 28)))
@@ -3047,12 +3327,26 @@ func _draw() -> void:
 \t\t\tcontinue
 \t\tvar is_done: bool = GameState.is_poster_posted(str(sp.get("id", "")))
 \t\tvar surf: String = str(sp.get("surface", "brick"))
-\t\tvar p_fill := Color(0.722, 0.145, 0.118, 1.0) if is_done else (Color(0.263, 0.329, 0.247, 1.0) if surf == "moss" else Color(0.451, 0.400, 0.345, 1.0))
-\t\tdraw_rect(sr, p_fill, true)
-\t\tdraw_rect(sr, Color(0.918, 0.886, 0.816, 1.0) if is_done else Color(0.831, 0.608, 0.259, 1.0), false, 1.5)
+\t\tvar vertical: bool = sr.size.y > sr.size.x
 \t\tif is_done:
-\t\t\tdraw_rect(Rect2(sr.position.x + 12.0, sr.position.y + 6.0, sr.size.x - 24.0, sr.size.y - 12.0), Color(0.918, 0.886, 0.816, 1.0), true)
-\t\t\tdraw_rect(Rect2(sr.position.x + 16.0, sr.position.y + 10.0, sr.size.x - 32.0, 4.0), Color(0.722, 0.145, 0.118, 1.0), true)
+\t\t\tvar inner := Rect2(sr.position.x + 2.0, sr.position.y + 2.0, maxf(4.0, sr.size.x - 4.0), maxf(4.0, sr.size.y - 4.0))
+\t\t\tdraw_rect(inner, Color(0.918, 0.886, 0.816, 1.0), true)
+\t\t\tdraw_rect(inner, Color(0.722, 0.145, 0.118, 1.0), false, 1.2)
+\t\t\tif vertical:
+\t\t\t\tdraw_rect(Rect2(sr.position.x + 5.0, sr.position.y + 8.0, maxf(2.0, sr.size.x - 10.0), 6.0), Color(0.722, 0.145, 0.118, 1.0), true)
+\t\t\t\tdraw_rect(Rect2(sr.position.x + 5.0, sr.position.y + 18.0, maxf(2.0, sr.size.x - 10.0), 3.0), Color(0.722, 0.145, 0.118, 1.0), true)
+\t\t\telse:
+\t\t\t\tdraw_rect(Rect2(sr.position.x + 7.0, sr.position.y + 5.0, maxf(2.0, sr.size.x - 14.0), 4.0), Color(0.722, 0.145, 0.118, 1.0), true)
+\t\t\t\tdraw_rect(Rect2(sr.position.x + 10.0, sr.position.y + 11.0, maxf(2.0, sr.size.x - 20.0), 2.0), Color(0.722, 0.145, 0.118, 1.0), true)
+\t\telse:
+\t\t\tvar pp_a: float = 0.55 + sin(pulse_time * 3.4) * 0.25
+\t\t\tvar p_fill := Color(0.267, 0.337, 0.243, 0.78) if surf == "moss" else Color(0.510, 0.447, 0.376, 0.68)
+\t\t\tdraw_rect(sr, p_fill, true)
+\t\t\tvar p_edge := Color(0.831, 0.608, 0.259, pp_a)
+\t\t\tdraw_dashed_line(sr.position, Vector2(sr.end.x, sr.position.y), p_edge, 1.2, 4.0)
+\t\t\tdraw_dashed_line(Vector2(sr.end.x, sr.position.y), sr.end, p_edge, 1.2, 4.0)
+\t\t\tdraw_dashed_line(sr.end, Vector2(sr.position.x, sr.end.y), p_edge, 1.2, 4.0)
+\t\t\tdraw_dashed_line(Vector2(sr.position.x, sr.end.y), sr.position, p_edge, 1.2, 4.0)
 
 \t# 7. Props, NPCs (with emotion shiver/bounce & sweat lines), Doors & Badges
 \tvar font: Font = ThemeDB.fallback_font
@@ -3155,13 +3449,43 @@ func _draw() -> void:
 \t\telif kind == "flag_stack" or kind == "flagpole":
 \t\t\tdraw_rect(Rect2(rect.position.x + 8, rect.position.y + 8, rect.size.x - 16, rect.size.y - 16), Color(0.722, 0.145, 0.118, 1.0), true)
 \t\t\tdraw_circle(c, 6.0, Color(0.910, 0.773, 0.278, 1.0))
+\t\telif kind == "distract":
+\t\t\tdraw_set_transform(Vector2(c.x, c.y + 12.0), 0.0, Vector2(1.0, 0.38))
+\t\t\tdraw_circle(Vector2.ZERO, 13.0, Color(0.0, 0.0, 0.0, 0.42))
+\t\t\tdraw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+\t\t\tdraw_rect(Rect2(rect.position.x + 5.0, rect.position.y + 6.0, maxf(4.0, rect.size.x - 10.0), maxf(4.0, rect.size.y - 10.0)), Color(0.322, 0.349, 0.369, 1.0), true)
+\t\t\tdraw_rect(Rect2(rect.position.x + 3.0, rect.position.y + 4.0, maxf(4.0, rect.size.x - 6.0), 6.0), Color(0.486, 0.525, 0.553, 1.0), true)
+\t\t\tdraw_rect(Rect2(rect.position.x + 5.0, rect.position.y + 6.0, maxf(4.0, rect.size.x - 10.0), maxf(4.0, rect.size.y - 10.0)), Color(0.831, 0.608, 0.259, 1.0), false, 1.2)
+\t\telif kind == "secret_door":
+\t\t\tvar unlocked_sd: bool = GameState.has_flag("sideQuest_CipherSolved")
+\t\t\tdraw_rect(rect, Color(0.243, 0.341, 0.231, 1.0) if unlocked_sd else Color(0.231, 0.157, 0.133, 1.0), true)
+\t\t\tdraw_rect(rect, Color(0.910, 0.773, 0.278, 1.0) if unlocked_sd else Color(0.722, 0.145, 0.118, 1.0), false, 2.0)
+\t\t\tdraw_string(font, Vector2(rect.position.x, c.y + 4.0), "★" if unlocked_sd else "⚿", HORIZONTAL_ALIGNMENT_CENTER, rect.size.x, 12, Color(0.910, 0.773, 0.278, 1.0) if unlocked_sd else Color(0.831, 0.608, 0.259, 1.0))
 \t\telse:
 \t\t\tdraw_rect(rect, Color(0.212, 0.176, 0.137, 1.0) if kind == "secret" else Color(0.290, 0.247, 0.196, 1.0), true)
 \t\t\tdraw_rect(rect, Color(0.831, 0.608, 0.259, 1.0) if kind == "secret" else Color(0.620, 0.576, 0.510, 1.0), false, 1.5)
+\t\t\tif pid == "rap_sq_cipher":
+\t\t\t\tvar flick_c: float = 0.25 + absf(sin(pulse_time * 7.8) * cos(pulse_time * 3.1)) * 0.45
+\t\t\t\t_draw_radial_glow(c, 42.0, Color(0.961, 0.824, 0.431, flick_c), 8)
+
+\t\t# Courier 60px safe-zone visual ring
+\t\tif pid == "p2_sq_courier":
+\t\t\tvar segs_c: int = 32
+\t\t\tfor ci in range(0, segs_c, 2):
+\t\t\t\tvar ca0: float = TAU * float(ci) / float(segs_c)
+\t\t\t\tvar ca1: float = TAU * float(ci + 1) / float(segs_c)
+\t\t\t\tdraw_line(c + Vector2(cos(ca0), sin(ca0)) * 60.0, c + Vector2(cos(ca1), sin(ca1)) * 60.0, Color(0.482, 0.722, 0.459, 0.48), 1.5)
 
 \t\tif pid == near_id or pid == hovered_target_id:
 \t\t\tvar is_hov: bool = (pid == hovered_target_id)
 \t\t\tdraw_rect(rect.grow(3.0), Color(0.965, 0.820, 0.333, 1.0) if is_hov else Color(0.918, 0.886, 0.816, 1.0), false, 2.5 if is_hov else 2.0)
+
+\t# Expanding distraction noise ripple
+\tif not _noise_ripple.is_empty():
+\t\tvar rt: float = clampf(float(_noise_ripple.get("age", 0.0)) / maxf(0.1, float(_noise_ripple.get("duration", 1.5))), 0.0, 1.0)
+\t\tvar rpos := Vector2(float(_noise_ripple.get("x", 0.0)), float(_noise_ripple.get("y", 0.0)))
+\t\tvar r_max: float = float(_noise_ripple.get("max_r", 220.0))
+\t\tdraw_arc(rpos, 16.0 + rt * r_max, 0.0, TAU, 48, Color(0.839, 0.204, 0.165, maxf(0.0, 0.85 * (1.0 - rt))), 2.2)
 
 \t# 8. Floating world-space "Click / Z" badge right above nearby target + bobbing gold objective arrow
 \tif (not _obj_target.is_empty()) and (not input_blocked):
@@ -3198,6 +3522,7 @@ var cinematic: CanvasLayer
 var chapter_history: CanvasLayer
 var title_layer: CanvasLayer
 var title_diorama: Control
+var title_left_col: Control
 var prologue_layer: CanvasLayer
 var prologue_page: int = 0
 var prologue_kicker: Label
@@ -3211,6 +3536,14 @@ var gender_nu_btn: Button
 var selected_gender: String = "nam"
 var title_load_btn: Button
 var title_arc_btn: Button
+var title_device_btn: Button
+
+var device_layer: CanvasLayer
+var device_pc_card: PanelContainer
+var device_mobile_card: PanelContainer
+var device_pc_check: Label
+var device_mobile_check: Label
+var device_close_btn: Button
 
 var overlay_layer: CanvasLayer
 var overlay_kicker: Label
@@ -3219,6 +3552,9 @@ var overlay_body: Label
 var overlay_retry_btn: Button
 var overlay_free_roam_btn: Button
 var is_gameover_mode: bool = false
+var _restart_from_beginning: bool = false
+var _intro_seq_phase: String = "none"
+var _intro_seq_timer: float = 0.0
 var _pending_ending_after_cinematic: bool = false
 var _pending_transition_args: Dictionary = {}
 
@@ -3227,6 +3563,7 @@ func _ready() -> void:
 \tadd_child(room_ctrl)
 \troom_ctrl.door_triggered.connect(_on_door_triggered)
 \troom_ctrl.encounter_triggered.connect(_on_encounter_triggered)
+\troom_ctrl.guard_spotted_for_heartbeat.connect(_on_guard_spotted_heartbeat)
 
 \thud = HudUiScript.new()
 \tadd_child(hud)
@@ -3236,6 +3573,10 @@ func _ready() -> void:
 \thud.route_map_pressed.connect(_on_route_map_open_view)
 \thud.pause_toggled.connect(_on_hud_pause_toggled)
 \thud.modal_closed.connect(_on_hud_modal_closed)
+\thud.heartbeat_won.connect(_on_heartbeat_won)
+\thud.heartbeat_failed.connect(_on_heartbeat_failed)
+\thud.touch_input_changed.connect(_on_hud_touch_input)
+\thud.save_loaded.connect(_on_hud_save_loaded)
 \troom_ctrl.stance_changed.connect(hud.update_stance)
 \troom_ctrl.pasting_changed.connect(hud.update_pasting)
 \troom_ctrl.minimap_updated.connect(hud.update_minimap)
@@ -3267,6 +3608,7 @@ func _ready() -> void:
 
 \t_build_title_ui()
 \t_build_prologue_ui()
+\t_build_device_ui()
 \t_build_overlay_ui()
 \t_show_title()
 
@@ -3276,10 +3618,17 @@ func _on_hud_skip_map() -> void:
 func _on_hud_interact() -> void:
 \troom_ctrl.trigger_nearby()
 
+func _on_hud_touch_input(vec: Vector2, breath_held: bool) -> void:
+\troom_ctrl.set_touch_input(vec, breath_held)
+
+func _on_hud_save_loaded() -> void:
+\t_enter_playing()
+
 func _on_hud_pause_toggled(p: bool) -> void:
 \troom_ctrl.set_input_blocked(p)
 
 func _on_hud_modal_closed() -> void:
+\t_refresh_title_device_btn()
 \tif title_layer != null and title_layer.visible:
 \t\thud.layer = 15
 \t\thud.visible = false
@@ -3347,8 +3696,10 @@ func _on_cinematic_completed(seq_id: String) -> void:
 
 func _on_title_continue() -> void:
 \tSoundEngine.play_sfx("ui_click")
-\tif GameState.load_game(1):
-\t\t_enter_playing()
+\thud.layer = 40
+\thud.set_chrome_visible(false)
+\thud.visible = true
+\thud.open_save_load("load")
 
 func _on_title_open_archive() -> void:
 \tSoundEngine.play_sfx("ui_click")
@@ -3378,9 +3729,30 @@ func _on_title_quit() -> void:
 \telse:
 \t\tget_tree().quit()
 
+func _on_guard_spotted_heartbeat(guard_label: String) -> void:
+\tif hud.visible and not overlay_layer.visible and not title_layer.visible:
+\t\troom_ctrl.set_input_blocked(true)
+\t\thud.start_heartbeat_duel(guard_label)
+
+func _on_heartbeat_won() -> void:
+\troom_ctrl.set_input_blocked(false)
+\troom_ctrl.on_heartbeat_won_relief()
+\thud.show_toast("Thoát hiểm! Nhịp tim đã ổn định — lính tuần mất dấu!")
+
+func _on_heartbeat_failed(reason: Dictionary) -> void:
+\tGameState.total_defeats += 1
+\tGameState.global_defeats += 1
+\tGameState._save_global_archive()
+\t_show_game_over(reason)
+
 func _on_overlay_retry() -> void:
 \tSoundEngine.play_sfx("ui_click")
-\tif is_gameover_mode:
+\tif is_gameover_mode and _restart_from_beginning:
+\t\t_restart_from_beginning = false
+\t\toverlay_layer.visible = false
+\t\tGameState.start_new_game(GameState.player_name, GameState.gender)
+\t\t_start_game()
+\telif is_gameover_mode:
 \t\toverlay_layer.visible = false
 \t\tGameState.restore_checkpoint()
 \t\t_enter_playing()
@@ -3400,6 +3772,7 @@ func _on_overlay_free_roam() -> void:
 func _on_route_map_room_selected(rid: String) -> void:
 \tGameState.jump_to_room_free_roam(rid)
 \troute_map.close_map()
+\t_enter_playing()
 \thud.refresh()
 \troom_ctrl.set_input_blocked(false)
 
@@ -3414,6 +3787,7 @@ func _build_title_ui() -> void:
 
 \t# Frameless left column anchored cleanly to the left edge (NO gold box border!)
 \tvar left_col := VBoxContainer.new()
+\ttitle_left_col = left_col
 \tleft_col.anchor_left = 0.06
 \tleft_col.anchor_right = 0.44
 \tleft_col.anchor_top = 0.08
@@ -3498,7 +3872,7 @@ func _build_title_ui() -> void:
 \tb_start.alignment = HORIZONTAL_ALIGNMENT_LEFT
 \tb_start.text = "▸  Bắt Đầu Mới"
 \tUiTheme.style_button(b_start, "frameless_primary", 17)
-\tb_start.pressed.connect(_open_prologue)
+\tb_start.pressed.connect(_start_intro_sequence)
 \tleft_col.add_child(b_start)
 
 \ttitle_arc_btn = Button.new()
@@ -3516,6 +3890,14 @@ func _build_title_ui() -> void:
 \tUiTheme.style_button(b_set, "frameless", 15)
 \tb_set.pressed.connect(_on_title_open_settings)
 \tleft_col.add_child(b_set)
+
+\ttitle_device_btn = Button.new()
+\ttitle_device_btn.focus_mode = Control.FOCUS_NONE
+\ttitle_device_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+\ttitle_device_btn.text = "→  Thiết Bị: PC (Bàn phím)"
+\tUiTheme.style_button(title_device_btn, "frameless", 15)
+\ttitle_device_btn.pressed.connect(_open_device_modal)
+\tleft_col.add_child(title_device_btn)
 
 \tvar b_cred := Button.new()
 \tb_cred.focus_mode = Control.FOCUS_NONE
@@ -3538,7 +3920,7 @@ func _build_title_ui() -> void:
 \tleft_col.add_child(spacer)
 
 \tvar hint := Label.new()
-\thint.text = "WASD/Mũi tên Di chuyển · Shift Chạy · Ctrl Rón rén · Q Im lặng · Space Nín thở · Click/Z Tương tác"
+\thint.text = "WASD/Mũi tên Di chuyển · Shift Chạy (3s/5s/3s) · Ctrl Rón rén · Q Im lặng · Q/E (hoặc Chuột trái/phải) Nhịp tim · Click/Z Tương tác"
 \thint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 \thint.add_theme_font_size_override("font_size", 11)
 \thint.add_theme_color_override("font_color", Color(0.620, 0.576, 0.510, 0.72))
@@ -3618,7 +4000,7 @@ func _render_prologue_page() -> void:
 \telse:
 \t\tprologue_kicker.text = "CHUẨN BỊ BƯỚC VÀO ĐÊM"
 \t\tprologue_title.text = "Phím điều khiển & Quy tắc sinh tồn"
-\t\tprologue_body.text = "• WASD / Phím mũi tên: Di chuyển  ·  Giữ Shift: Chạy nhanh (âm lượng >= 68% lính gần nghe thấy)  ·  Giữ Ctrl: Rón rén êm ái.\\n• Click chuột / E / Z / Enter: Tương tác nhân vật, cánh cửa, đồ vật hoặc dán truyền đơn.\\n• Q: Im lặng đứng yên (đèn pin lính canh không phát hiện)  ·  Space: Nín thở trong bóng tối. Bị đèn pin soi có 2 giây trước khi bị bắt.\\n• Esc: Tạm dừng (Lộ trình [M], Ký ức [C], Túi vải [I], Lưu 3 ô)."
+\t\tprologue_body.text = "• WASD / Phím mũi tên: Di chuyển  ·  Giữ Shift: Chạy nhanh (tối đa 3s, hồi 5s khi cạn / 3s khi còn)  ·  Giữ Ctrl: Rón rén.\\n• Click chuột / E / Z / Enter: Tương tác NPC, cửa, vật gây tiếng động (thùng/xô), dán truyền đơn.\\n• Q: Im lặng đứng yên  ·  Space: Nín thở trong bóng tối. Bị đèn pin soi 0.5s sẽ vào màn giữ nhịp tim (Q/E hoặc Chuột trái/phải).\\n• Esc: Tạm dừng (Lộ trình [M], Ký ức [C], Túi vải [I], Lưu 3 ô)."
 \t\tprologue_btn.text = "Vào Gác trọ Phố Hàng Phèn"
 
 func _advance_prologue() -> void:
@@ -3628,7 +4010,220 @@ func _advance_prologue() -> void:
 \t\t_render_prologue_page()
 \telse:
 \t\tprologue_layer.visible = false
+\t\tif title_diorama != null and title_diorama.has_method("start_window_zoom"):
+\t\t\t_intro_seq_phase = "zooming"
+\t\t\t_intro_seq_timer = 0.0
+\t\t\tif title_left_col != null:
+\t\t\t\ttitle_left_col.visible = false
+\t\t\ttitle_layer.visible = true
+\t\t\ttitle_diorama.start_window_zoom()
+\t\telse:
+\t\t\t_start_game()
+
+func _start_intro_sequence() -> void:
+\tSoundEngine.play_sfx("door_open")
+\tGameState.start_new_game(name_input.text, selected_gender)
+\tprologue_layer.visible = false
+\tif device_layer != null:
+\t\tdevice_layer.visible = false
+\tif title_diorama != null and title_diorama.has_method("start_window_zoom"):
+\t\t_intro_seq_phase = "zooming"
+\t\t_intro_seq_timer = 0.0
+\t\tif title_left_col != null:
+\t\t\ttitle_left_col.visible = false
+\t\ttitle_layer.visible = true
+\t\ttitle_diorama.start_window_zoom()
+\telse:
 \t\t_start_game()
+
+func _refresh_title_device_btn() -> void:
+\tif title_device_btn != null:
+\t\tvar mode_str: String = "Mobile (Cảm ứng)" if GameState.touch_controls_enabled else "PC (Bàn phím)"
+\t\ttitle_device_btn.text = "→  Thiết Bị: %s" % mode_str
+
+func _refresh_device_cards() -> void:
+\tif device_pc_card == null or device_mobile_card == null:
+\t\treturn
+\tvar is_mob: bool = GameState.touch_controls_enabled
+\tvar pc_sel: bool = not is_mob
+\tdevice_pc_card.add_theme_stylebox_override("panel", UiTheme.make_style(Color(0.28, 0.10, 0.08, 0.94) if pc_sel else Color(0.102, 0.086, 0.071, 0.98), UiTheme.COL_GOLD if pc_sel else Color(0.92, 0.89, 0.82, 0.22), 2, 20, 18, 2))
+\tdevice_mobile_card.add_theme_stylebox_override("panel", UiTheme.make_style(Color(0.28, 0.10, 0.08, 0.94) if is_mob else Color(0.102, 0.086, 0.071, 0.98), UiTheme.COL_GOLD if is_mob else Color(0.92, 0.89, 0.82, 0.22), 2, 20, 18, 2))
+\tif device_pc_check != null:
+\t\tdevice_pc_check.visible = pc_sel
+\tif device_mobile_check != null:
+\t\tdevice_mobile_check.visible = is_mob
+\tif device_close_btn != null:
+\t\tdevice_close_btn.visible = GameState.device_selected
+
+func _open_device_modal() -> void:
+\tSoundEngine.play_sfx("ui_click")
+\t_refresh_device_cards()
+\tif device_layer != null:
+\t\tdevice_layer.visible = true
+
+func _close_device_modal() -> void:
+\tSoundEngine.play_sfx("ui_click")
+\tif device_layer != null:
+\t\tdevice_layer.visible = false
+
+func _select_device(is_mobile: bool) -> void:
+\tSoundEngine.play_sfx("paper")
+\tGameState.touch_controls_enabled = is_mobile
+\tGameState.device_selected = true
+\tGameState.save_settings()
+\t_refresh_device_cards()
+\t_refresh_title_device_btn()
+\tif hud != null:
+\t\thud.refresh()
+\tif device_layer != null:
+\t\tdevice_layer.visible = false
+
+func _build_device_ui() -> void:
+\tdevice_layer = CanvasLayer.new()
+\tdevice_layer.layer = 45
+\tdevice_layer.visible = false
+\tadd_child(device_layer)
+
+\tvar dim := ColorRect.new()
+\tdim.color = Color(0.0, 0.0, 0.0, 0.62)
+\tdim.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+\tdevice_layer.add_child(dim)
+
+\tvar center := CenterContainer.new()
+\tcenter.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+\tdevice_layer.add_child(center)
+
+\tvar card := PanelContainer.new()
+\tcard.custom_minimum_size = Vector2(720, 0)
+\tcard.add_theme_stylebox_override("panel", UiTheme.make_style(Color(0.078, 0.067, 0.055, 0.99), UiTheme.COL_GOLD, 2, 28, 24, 2))
+\tcenter.add_child(card)
+
+\tvar v := VBoxContainer.new()
+\tv.add_theme_constant_override("separation", 16)
+\tcard.add_child(v)
+
+\tvar hdr := VBoxContainer.new()
+\thdr.add_theme_constant_override("separation", 4)
+\tv.add_child(hdr)
+
+\tvar kick := Label.new()
+\tkick.text = "THIẾT LẬP ĐIỀU KHIỂN · NGỌN LỬA DƯỚI TRO TÀN"
+\tkick.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+\tkick.add_theme_font_size_override("font_size", 11)
+\tkick.add_theme_color_override("font_color", UiTheme.COL_GOLD)
+\thdr.add_child(kick)
+
+\tvar h2 := Label.new()
+\th2.text = "BẠN ĐANG DÙNG THIẾT BỊ NÀO?"
+\th2.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+\th2.add_theme_font_size_override("font_size", 24)
+\th2.add_theme_color_override("font_color", UiTheme.COL_PAPER)
+\thdr.add_child(h2)
+
+\tvar sub := Label.new()
+\tsub.text = "Hệ thống sẽ tối ưu hóa cần điều khiển ảo và các phím chức năng phù hợp nhất với thiết bị của bạn."
+\tsub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+\tsub.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+\tsub.add_theme_font_size_override("font_size", 12)
+\tsub.add_theme_color_override("font_color", UiTheme.COL_MUTED)
+\thdr.add_child(sub)
+
+\tvar grid := HBoxContainer.new()
+\tgrid.add_theme_constant_override("separation", 16)
+\tv.add_child(grid)
+
+\t# PC card
+\tdevice_pc_card = PanelContainer.new()
+\tdevice_pc_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+\tgrid.add_child(device_pc_card)
+\tvar pc_v := VBoxContainer.new()
+\tpc_v.add_theme_constant_override("separation", 6)
+\tdevice_pc_card.add_child(pc_v)
+\tvar pc_top := HBoxContainer.new()
+\tpc_v.add_child(pc_top)
+\tvar pc_t := Label.new()
+\tpc_t.text = "Máy tính (PC / Laptop)"
+\tpc_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+\tpc_t.add_theme_font_size_override("font_size", 16)
+\tpc_t.add_theme_color_override("font_color", UiTheme.COL_PAPER)
+\tpc_top.add_child(pc_t)
+\tdevice_pc_check = Label.new()
+\tdevice_pc_check.text = "✓ Đang chọn"
+\tdevice_pc_check.add_theme_font_size_override("font_size", 11)
+\tdevice_pc_check.add_theme_color_override("font_color", UiTheme.COL_GOLD_LIGHT)
+\tpc_top.add_child(device_pc_check)
+\tvar pc_sub := Label.new()
+\tpc_sub.text = "Bàn phím & Chuột"
+\tpc_sub.add_theme_font_size_override("font_size", 12)
+\tpc_sub.add_theme_color_override("font_color", UiTheme.COL_GOLD)
+\tpc_v.add_child(pc_sub)
+\tvar pc_list := Label.new()
+\tpc_list.text = "• WASD / Mũi tên: Di chuyển\\n• Shift: Chạy (3s/5s/3s) · Ctrl: Rón rén\\n• Space: Nín thở · Q: Im lặng\\n• Q/E (Chuột trái/phải): Nhịp tim\\n✓ Ẩn joystick cho màn hình rộng thoáng"
+\tpc_list.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+\tpc_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+\tpc_list.add_theme_font_size_override("font_size", 12)
+\tpc_list.add_theme_color_override("font_color", UiTheme.COL_MUTED)
+\tpc_v.add_child(pc_list)
+\tvar pc_btn := Button.new()
+\tpc_btn.focus_mode = Control.FOCUS_NONE
+\tpc_btn.text = "Chọn Máy Tính (PC)"
+\tUiTheme.style_button(pc_btn, "primary", 13)
+\tpc_btn.pressed.connect(_select_device.bind(false))
+\tpc_v.add_child(pc_btn)
+
+\t# Mobile card
+\tdevice_mobile_card = PanelContainer.new()
+\tdevice_mobile_card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+\tgrid.add_child(device_mobile_card)
+\tvar mb_v := VBoxContainer.new()
+\tmb_v.add_theme_constant_override("separation", 6)
+\tdevice_mobile_card.add_child(mb_v)
+\tvar mb_top := HBoxContainer.new()
+\tmb_v.add_child(mb_top)
+\tvar mb_t := Label.new()
+\tmb_t.text = "Điện thoại / Máy tính bảng"
+\tmb_t.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+\tmb_t.add_theme_font_size_override("font_size", 16)
+\tmb_t.add_theme_color_override("font_color", UiTheme.COL_PAPER)
+\tmb_top.add_child(mb_t)
+\tdevice_mobile_check = Label.new()
+\tdevice_mobile_check.text = "✓ Đang chọn"
+\tdevice_mobile_check.add_theme_font_size_override("font_size", 11)
+\tdevice_mobile_check.add_theme_color_override("font_color", UiTheme.COL_GOLD_LIGHT)
+\tmb_top.add_child(device_mobile_check)
+\tvar mb_sub := Label.new()
+\tmb_sub.text = "Màn hình cảm ứng"
+\tmb_sub.add_theme_font_size_override("font_size", 12)
+\tmb_sub.add_theme_color_override("font_color", UiTheme.COL_GOLD)
+\tmb_v.add_child(mb_sub)
+\tvar mb_list := Label.new()
+\tmb_list.text = "• Bật Cần điều khiển ảo (Joystick)\\n• Nút cảm ứng góc phải [Im lặng]\\n• Nút [Chạm] để tương tác vật thể\\n• Chạm trực tiếp cửa/NPC trên phố\\n✓ Tối ưu thao tác 2 tay trên cảm ứng"
+\tmb_list.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+\tmb_list.size_flags_vertical = Control.SIZE_EXPAND_FILL
+\tmb_list.add_theme_font_size_override("font_size", 12)
+\tmb_list.add_theme_color_override("font_color", UiTheme.COL_MUTED)
+\tmb_v.add_child(mb_list)
+\tvar mb_btn := Button.new()
+\tmb_btn.focus_mode = Control.FOCUS_NONE
+\tmb_btn.text = "Chọn Cảm Ứng (Mobile)"
+\tUiTheme.style_button(mb_btn, "gold", 13)
+\tmb_btn.pressed.connect(_select_device.bind(true))
+\tmb_v.add_child(mb_btn)
+
+\tvar foot := HBoxContainer.new()
+\tv.add_child(foot)
+\tvar f_note := Label.new()
+\tf_note.text = "Bạn có thể đổi lại bất cứ lúc nào trong mục Thiết Lập [P] hoặc ngay trên màn hình chính."
+\tf_note.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+\tf_note.add_theme_font_size_override("font_size", 11)
+\tf_note.add_theme_color_override("font_color", UiTheme.COL_MUTED)
+\tfoot.add_child(f_note)
+\tdevice_close_btn = Button.new()
+\tdevice_close_btn.focus_mode = Control.FOCUS_NONE
+\tdevice_close_btn.text = "Đóng"
+\tUiTheme.style_button(device_close_btn, "ghost", 12)
+\tdevice_close_btn.pressed.connect(_close_device_modal)
+\tfoot.add_child(device_close_btn)
 
 func _build_overlay_ui() -> void:
 \toverlay_layer = CanvasLayer.new()
@@ -3709,6 +4304,14 @@ func _bgm_for_room(rid: String) -> String:
 
 func _show_title() -> void:
 \t_pending_ending_after_cinematic = false
+\t_intro_seq_phase = "none"
+\t_intro_seq_timer = 0.0
+\tif title_left_col != null:
+\t\ttitle_left_col.visible = true
+\tif title_diorama != null and title_diorama.has_method("reset_intro"):
+\t\ttitle_diorama.reset_intro()
+\tif hud != null and hud.has_method("stop_heartbeat_duel"):
+\t\thud.stop_heartbeat_duel()
 \toverlay_layer.visible = false
 \tprologue_layer.visible = false
 \tdialogue.hide_dialogue(false)
@@ -3727,11 +4330,15 @@ func _show_title() -> void:
 \t\ttitle_load_btn.disabled = not GameState.has_any_save()
 \tif title_arc_btn != null:
 \t\ttitle_arc_btn.text = "→  Hồi Ức Đã Qua (%d/34 · %d/23 · %d thất bại)" % [GameState.global_secrets.size(), GameState.global_docs.size(), GameState.global_defeats]
+\t_refresh_title_device_btn()
 \tif chapter_history != null:
 \t\tchapter_history.close_view()
 \tSoundEngine.stop_bgm()
 \tSoundEngine.set_ambience_mode("menu_crickets")
 \ttitle_layer.visible = true
+\tif not GameState.device_selected and device_layer != null:
+\t\t_refresh_device_cards()
+\t\tdevice_layer.visible = true
 
 func _enter_playing() -> void:
 \toverlay_layer.visible = false
@@ -3760,7 +4367,17 @@ func _unhandled_input(event: InputEvent) -> void:
 \tif prologue_layer.visible and (code == KEY_ENTER or code == KEY_SPACE):
 \t\t_advance_prologue()
 \t\treturn
-\tif title_layer.visible or overlay_layer.visible or route_map.is_open or cinematic.is_open:
+\tif device_layer != null and device_layer.visible:
+\t\tif code == KEY_ESCAPE and GameState.device_selected:
+\t\t\t_close_device_modal()
+\t\treturn
+\tif title_layer.visible:
+\t\tif (not hud.is_modal_open()) and _intro_seq_phase == "none" and (code == KEY_ENTER or code == KEY_SPACE):
+\t\t\tvar focus_ctrl: Control = get_viewport().gui_get_focus_owner()
+\t\t\tif not (focus_ctrl is LineEdit):
+\t\t\t\t_start_intro_sequence()
+\t\treturn
+\tif overlay_layer.visible or route_map.is_open or cinematic.is_open:
 \t\treturn
 \tif code == KEY_ESCAPE:
 \t\tif dialogue.is_open:
@@ -3790,7 +4407,27 @@ func _unhandled_input(event: InputEvent) -> void:
 \t\t\telse:
 \t\t\t\thud.open_pause()
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+\tif _intro_seq_phase == "zooming":
+\t\t_intro_seq_timer += delta
+\t\tif _intro_seq_timer >= 2.0:
+\t\t\t_intro_seq_phase = "blackout"
+\t\t\t_intro_seq_timer = 0.0
+\t\t\tif title_diorama != null and title_diorama.has_method("set_blackout"):
+\t\t\t\ttitle_diorama.set_blackout()
+\t\treturn
+\telif _intro_seq_phase == "blackout":
+\t\t_intro_seq_timer += delta
+\t\tif _intro_seq_timer >= 1.5:
+\t\t\t_intro_seq_phase = "none"
+\t\t\tif title_left_col != null:
+\t\t\t\ttitle_left_col.visible = true
+\t\t\tif title_diorama != null and title_diorama.has_method("reset_intro"):
+\t\t\t\ttitle_diorama.reset_intro()
+\t\t\t_start_game()
+\t\t\troom_ctrl.start_intro_brighten()
+\t\t\thud.show_toast("9/3/1945 · Gác trọ Phố Hàng Phèn — Gặp Chị Hạnh để nhận truyền đơn.")
+\t\treturn
 \tif hud.visible and room_ctrl.visible and (not dialogue.is_open):
 \t\thud.set_prompt(room_ctrl.get_prompt_label())
 
@@ -3842,7 +4479,8 @@ func _show_game_over(reason: Dictionary) -> void:
 \t]
 \tif overlay_free_roam_btn != null:
 \t\toverlay_free_roam_btn.visible = false
-\toverlay_retry_btn.text = "Thử Lại Từ Điểm Lưu Gần Nhất"
+\t_restart_from_beginning = bool(reason.get("restartFromBeginning", false))
+\toverlay_retry_btn.text = "Thực Hiện Lại Từ Đầu" if _restart_from_beginning else "Thử Lại Từ Điểm Lưu Gần Nhất"
 \toverlay_layer.visible = true
 
 func _show_ending() -> void:
@@ -3885,11 +4523,12 @@ function buildReadmeGodot(): string {
     '',
     'ĐIỀU KHIỂN TRONG GAME:',
     '- WASD / Mũi tên      : Di chuyển',
-    '- Shift               : Chạy nhanh (âm lượng >= 68% lính gần nghe thấy)',
+    '- Shift               : Chạy nhanh (tối đa 3s; hồi 5s khi cạn / 3s khi còn; không hao khi đứng yên)',
     '- Ctrl                : Rón rén êm ái',
     '- Q                   : Im lặng đứng yên (đèn pin lính canh không phát hiện)',
-    '- Space (đứng yên)    : Nín thở trong bóng tối (bị soi có 2 giây trước khi bị bắt)',
-    '- Click / E / Z/Enter : Tương tác NPC, cửa, đồ vật, điểm lưu, dán truyền đơn',
+    '- Space (đứng yên)    : Nín thở trong bóng tối (bị soi 0.5s sẽ vào màn giữ nhịp tim)',
+    '- Q / E (hoặc Chuột)  : Nhấn đúng nhịp tim trái/phải khi bị soi đèn; hụt sẽ thực hiện lại từ đầu',
+    '- Click / E / Z/Enter : Tương tác NPC, cửa, cửa mật, vật đánh lạc hướng, điểm lưu, dán truyền đơn',
     '- Esc (hoặc M/C/I)    : Tạm dừng (Lộ trình, Ký ức, Túi vải, Lưu 3 ô)',
     '',
     'CẤU TRÚC THƯ MỤC:',

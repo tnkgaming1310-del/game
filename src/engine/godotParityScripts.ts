@@ -517,6 +517,8 @@ export function buildTitleDioramaGd(): string {
 
 var time_sec: float = 0.0
 var dust_motes: Array = []
+var intro_mode: String = "none"
+var intro_elapsed: float = 0.0
 
 func _ready() -> void:
 \tmouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -531,10 +533,27 @@ func _ready() -> void:
 \t\t\t"v": rng.randf_range(4.0, 14.0),
 \t\t})
 
+func start_window_zoom() -> void:
+\tintro_mode = "zooming_window"
+\tintro_elapsed = 0.0
+\tqueue_redraw()
+
+func set_blackout() -> void:
+\tintro_mode = "blackout"
+\tintro_elapsed = 0.0
+\tqueue_redraw()
+
+func reset_intro() -> void:
+\tintro_mode = "none"
+\tintro_elapsed = 0.0
+\tqueue_redraw()
+
 func _process(delta: float) -> void:
 \tif not visible:
 \t\treturn
 \ttime_sec += delta
+\tif intro_mode != "none":
+\t\tintro_elapsed += delta
 \tqueue_redraw()
 
 func _draw_radial_glow(center: Vector2, radius: float, inner_col: Color, mid_col: Color, outer_col: Color, rings: int = 16) -> void:
@@ -556,12 +575,26 @@ func _draw() -> void:
 \t# Pure ink backdrop (#0B0A09)
 \tdraw_rect(Rect2(0, 0, w, h), Color(0.043, 0.039, 0.035, 1.0), true)
 
+\tif intro_mode == "blackout":
+\t\tdraw_rect(Rect2(0, 0, w, h), Color(0.0, 0.0, 0.0, 1.0), true)
+\t\tvar bf: Font = ThemeDB.fallback_font
+\t\tdraw_string(bf, Vector2(0.0, h * 0.47), "ĐÊM CUỐI THÁNG 7 · 1945", HORIZONTAL_ALIGNMENT_CENTER, w, 12, Color(0.831, 0.608, 0.259, 0.92))
+\t\tdraw_string(bf, Vector2(0.0, h * 0.53), "Gác trọ Phố Hàng Phèn", HORIZONTAL_ALIGNMENT_CENTER, w, 26, Color(0.918, 0.886, 0.816, 0.96))
+\t\treturn
+
 \t# Window frame anchored on the right side (matching CanvasStage drawTitleDiorama)
 \tvar win_w: float = minf(440.0, w * 0.44)
 \tvar win_h: float = minf(480.0, h * 0.66)
 \tvar win_x: float = w * 0.72 - win_w * 0.5
 \tvar win_y: float = h * 0.5 - win_h * 0.5
 \tvar win_rect := Rect2(win_x, win_y, win_w, win_h)
+\tvar zoom_prog: float = 0.0
+\tif intro_mode == "zooming_window":
+\t\tzoom_prog = clampf(intro_elapsed / 2.0, 0.0, 1.0)
+\t\tvar sc: float = 1.0 + pow(zoom_prog, 1.9) * 4.2
+\t\tvar fx: float = win_x + win_w * 0.5
+\t\tvar fy: float = win_y + win_h * 0.5
+\t\tdraw_set_transform(Vector2(w * 0.5 - fx * sc, h * 0.5 - fy * sc), 0.0, Vector2(sc, sc))
 
 \t# Base night sky inside window
 \tdraw_rect(win_rect, Color(0.043, 0.039, 0.035, 1.0), true)
@@ -661,6 +694,10 @@ func _draw() -> void:
 
 \t# Subtle outer hairline frame around window
 \tdraw_rect(win_rect.grow(1.0), Color(0.918, 0.886, 0.816, 0.08), false, 1.0)
+\tdraw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+\tif intro_mode == "zooming_window" and zoom_prog > 0.6:
+\t\tvar fade_a: float = clampf((zoom_prog - 0.6) / 0.4, 0.0, 1.0)
+\t\tdraw_rect(Rect2(0, 0, w, h), Color(0.0, 0.0, 0.0, fade_a), true)
 `;
 }
 
@@ -1415,6 +1452,11 @@ const CMD_TABS: Array = [
 ]
 
 var panel: PanelContainer
+var box_anchor: Control
+var port_frame: PanelContainer
+var speaker_tab: PanelContainer
+var mood_label: Label
+var trust_tab: PanelContainer
 var title_label: Label
 var subtitle_label: Label
 var trust_label: Label
@@ -1431,7 +1473,7 @@ var advance_btn: Button
 var special_box: VBoxContainer
 var choices_wrap: VBoxContainer
 var tabs_row: HBoxContainer
-var choices_box: VBoxContainer
+var choices_box: GridContainer
 var continue_row: HBoxContainer
 var continue_btn: Button
 
@@ -1441,6 +1483,7 @@ var is_open: bool = false
 var pending_close: bool = false
 var trust_score: int = 0
 var command_filter: String = ""
+var _visible_choices: Array = []
 
 # Typewriter state (line-by-line, matching EncounterBox.tsx)
 var active_lines: Array = []
@@ -1479,122 +1522,94 @@ func _ready() -> void:
 \t_build_ui()
 \thide_dialogue(false)
 
+func _make_tab_style(bg: Color, border: Color, border_w: int = 2, pad_h: int = 14, pad_v: int = 5) -> StyleBoxFlat:
+\tvar sb := StyleBoxFlat.new()
+\tsb.bg_color = bg
+\tsb.border_color = border
+\tsb.border_width_left = border_w
+\tsb.border_width_right = border_w
+\tsb.border_width_top = border_w
+\tsb.border_width_bottom = 0
+\tsb.content_margin_left = pad_h
+\tsb.content_margin_right = pad_h
+\tsb.content_margin_top = pad_v
+\tsb.content_margin_bottom = pad_v
+\treturn sb
+
+func _mood_vi(mood: String) -> String:
+\tmatch mood:
+\t\t"hostile": return "GAY GẮT"
+\t\t"hopeful": return "HY VỌNG"
+\t\t"tears": return "CẢM ĐỘNG"
+\t\t"tense": return "CĂNG THẲNG"
+\t\t"stern": return "NGHIÊM KHẮC"
+\t\t_: return "TRẦM TĨNH"
+
 func _build_ui() -> void:
-\t# Bottom-centered ink-panel — NO full-screen dark dimmer blocking the world!
+\t# Bottom-centered ink-panel matching EncounterBox.tsx & hand-drawn sketch (pop-out portrait + flush nameplate + 3-col choices)
 \tvar wrap := Control.new()
 \twrap.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 \twrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 \tadd_child(wrap)
 
+\tbox_anchor = Control.new()
+\tbox_anchor.anchor_left = 0.5
+\tbox_anchor.anchor_right = 0.5
+\tbox_anchor.anchor_top = 1.0
+\tbox_anchor.anchor_bottom = 1.0
+\tbox_anchor.offset_left = -490
+\tbox_anchor.offset_right = 490
+\tbox_anchor.offset_top = -280
+\tbox_anchor.offset_bottom = -18
+\tbox_anchor.clip_contents = false
+\tbox_anchor.mouse_filter = Control.MOUSE_FILTER_IGNORE
+\twrap.add_child(box_anchor)
+
+\t# Main box body
 \tpanel = PanelContainer.new()
-\tpanel.anchor_left = 0.5
-\tpanel.anchor_right = 0.5
-\tpanel.anchor_top = 1.0
-\tpanel.anchor_bottom = 1.0
-\tpanel.offset_left = -450
-\tpanel.offset_right = 450
-\tpanel.offset_top = -390
-\tpanel.offset_bottom = -14
+\tpanel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 \tpanel.grow_vertical = Control.GROW_DIRECTION_BEGIN
-\tpanel.add_theme_stylebox_override("panel", UiTheme.make_style(Color(0.055, 0.047, 0.042, 0.96), Color(0.831, 0.608, 0.259, 0.72), 1, 18, 12, 2))
-\twrap.add_child(panel)
+\tpanel.add_theme_stylebox_override("panel", UiTheme.make_style(Color(0.055, 0.047, 0.042, 0.96), Color(0.851, 0.816, 0.741, 0.85), 2, 18, 14, 0))
+\tbox_anchor.add_child(panel)
 
 \tvar root_v := VBoxContainer.new()
-\troot_v.add_theme_constant_override("separation", 8)
+\troot_v.add_theme_constant_override("separation", 10)
 \tpanel.add_child(root_v)
 
-\t# Sticky Header Row (never clipped off-screen)
-\tvar header_h := HBoxContainer.new()
-\theader_h.add_theme_constant_override("separation", 12)
-\troot_v.add_child(header_h)
-
-\tvar title_v := VBoxContainer.new()
-\ttitle_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-\ttitle_v.add_theme_constant_override("separation", 1)
-\theader_h.add_child(title_v)
-
-\ttitle_label = Label.new()
-\ttitle_label.add_theme_font_size_override("font_size", 16)
-\ttitle_label.add_theme_color_override("font_color", UiTheme.COL_PAPER)
-\ttitle_label.clip_text = true
-\ttitle_v.add_child(title_label)
-
-\tsubtitle_label = Label.new()
-\tsubtitle_label.add_theme_font_size_override("font_size", 11)
-\tsubtitle_label.add_theme_color_override("font_color", UiTheme.COL_MUTED)
-\tsubtitle_label.clip_text = true
-\ttitle_v.add_child(subtitle_label)
-
-\ttrust_label = Label.new()
-\ttrust_label.add_theme_font_size_override("font_size", 12)
-\ttrust_label.add_theme_color_override("font_color", UiTheme.COL_GOLD)
-\ttrust_label.visible = false
-\theader_h.add_child(trust_label)
-
-\tclose_btn = Button.new()
-\tclose_btn.focus_mode = Control.FOCUS_NONE
-\tclose_btn.text = "Đóng [Esc]"
-\tUiTheme.style_button(close_btn, "ghost", 12)
-\tclose_btn.pressed.connect(_on_close_btn_pressed)
-\theader_h.add_child(close_btn)
-
-\tvar sep1 := ColorRect.new()
-\tsep1.color = Color(0.918, 0.886, 0.816, 0.15)
-\tsep1.custom_minimum_size = Vector2(0, 1)
-\troot_v.add_child(sep1)
-
-\tvar body_scroll := ScrollContainer.new()
-\tbody_scroll.custom_minimum_size = Vector2(0, 260)
-\tbody_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-\troot_v.add_child(body_scroll)
-
-\tvar scroll_v := VBoxContainer.new()
-\tscroll_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-\tscroll_v.add_theme_constant_override("separation", 8)
-\tbody_scroll.add_child(scroll_v)
-
-\t# Portrait (116x116) + Dialogue Grid
-\tvar body_h := HBoxContainer.new()
-\tbody_h.add_theme_constant_override("separation", 14)
-\tscroll_v.add_child(body_h)
-
-\tvar port_frame := PanelContainer.new()
-\tport_frame.custom_minimum_size = Vector2(118, 118)
-\tport_frame.clip_contents = true
-\tport_frame.add_theme_stylebox_override("panel", UiTheme.make_style(Color(0.075, 0.067, 0.059, 1.0), Color(0.918, 0.886, 0.816, 0.70), 2, 2, 2, 0))
-\tbody_h.add_child(port_frame)
-
-\tport_particles = Control.new()
-\tport_particles.custom_minimum_size = Vector2(112, 112)
-\tport_particles.mouse_filter = Control.MOUSE_FILTER_IGNORE
-\tport_particles.draw.connect(_draw_portrait_particles)
-\tport_frame.add_child(port_particles)
-
-\tportrait_rect = TextureRect.new()
-\tportrait_rect.custom_minimum_size = Vector2(112, 112)
-\tportrait_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-\tportrait_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-\tportrait_rect.pivot_offset = Vector2(56, 102)
-\tport_frame.add_child(portrait_rect)
+\t# Top dialogue block offset right of the popping portrait
+\tvar text_indent := MarginContainer.new()
+\ttext_indent.add_theme_constant_override("margin_left", 156)
+\ttext_indent.add_theme_constant_override("margin_right", 4)
+\ttext_indent.custom_minimum_size = Vector2(0, 90)
+\troot_v.add_child(text_indent)
 
 \tvar text_v := VBoxContainer.new()
 \ttext_v.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-\ttext_v.custom_minimum_size = Vector2(0, 112)
 \ttext_v.add_theme_constant_override("separation", 4)
-\tbody_h.add_child(text_v)
+\ttext_indent.add_child(text_v)
 
-\tspeaker_label = Label.new()
-\tspeaker_label.add_theme_font_size_override("font_size", 14)
-\tspeaker_label.add_theme_color_override("font_color", Color(1.0, 0.925, 0.902, 1.0))
-\tspeaker_label.add_theme_color_override("font_outline_color", Color(0.557, 0.106, 0.086, 1.0))
-\tspeaker_label.add_theme_constant_override("outline_size", 4)
-\ttext_v.add_child(speaker_label)
+\tvar flavor_row := HBoxContainer.new()
+\tflavor_row.add_theme_constant_override("separation", 10)
+\ttext_v.add_child(flavor_row)
 
 \tflavor_label = Label.new()
-\tflavor_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+\tflavor_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+\tflavor_label.clip_text = true
 \tflavor_label.add_theme_font_size_override("font_size", 12)
 \tflavor_label.add_theme_color_override("font_color", UiTheme.COL_MUTED)
-\ttext_v.add_child(flavor_label)
+\tflavor_row.add_child(flavor_label)
+
+\ttitle_label = Label.new()
+\ttitle_label.add_theme_font_size_override("font_size", 11)
+\ttitle_label.add_theme_color_override("font_color", Color(0.620, 0.576, 0.510, 0.78))
+\ttitle_label.clip_text = true
+\ttitle_label.custom_minimum_size = Vector2(180, 0)
+\ttitle_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+\tflavor_row.add_child(title_label)
+
+\tsubtitle_label = Label.new()
+\tsubtitle_label.visible = false
+\tflavor_row.add_child(subtitle_label)
 
 \tbody_label = Label.new()
 \tbody_label.size_flags_vertical = Control.SIZE_EXPAND_FILL
@@ -1602,7 +1617,7 @@ func _build_ui() -> void:
 \tbody_label.mouse_filter = Control.MOUSE_FILTER_STOP
 \tbody_label.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 \tbody_label.gui_input.connect(_on_body_input)
-\tbody_label.add_theme_font_size_override("font_size", 15)
+\tbody_label.add_theme_font_size_override("font_size", 16)
 \tbody_label.add_theme_color_override("font_color", UiTheme.COL_PAPER)
 \ttext_v.add_child(body_label)
 
@@ -1620,13 +1635,13 @@ func _build_ui() -> void:
 \tspecial_box = VBoxContainer.new()
 \tspecial_box.add_theme_constant_override("separation", 8)
 \tspecial_box.visible = false
-\tscroll_v.add_child(special_box)
+\troot_v.add_child(special_box)
 
 \t# Pending close button row
 \tcontinue_row = HBoxContainer.new()
 \tcontinue_row.alignment = BoxContainer.ALIGNMENT_END
 \tcontinue_row.visible = false
-\tscroll_v.add_child(continue_row)
+\troot_v.add_child(continue_row)
 \tcontinue_btn = Button.new()
 \tcontinue_btn.focus_mode = Control.FOCUS_NONE
 \tcontinue_btn.text = "Tiếp tục hành trình"
@@ -1634,25 +1649,108 @@ func _build_ui() -> void:
 \tcontinue_btn.pressed.connect(_on_close_btn_pressed)
 \tcontinue_row.add_child(continue_btn)
 
-\t# Dynamic command tabs (empty tabs hidden, choices revealed after click)
+\t# Horizontal 3-column rectangular choice buttons row (shown immediately when lines finish!)
 \tchoices_wrap = VBoxContainer.new()
 \tchoices_wrap.add_theme_constant_override("separation", 8)
 \tchoices_wrap.visible = false
-\tscroll_v.add_child(choices_wrap)
+\troot_v.add_child(choices_wrap)
 
 \tvar sep2 := ColorRect.new()
-\tsep2.color = Color(0.918, 0.886, 0.816, 0.15)
+\tsep2.color = Color(0.918, 0.886, 0.816, 0.16)
 \tsep2.custom_minimum_size = Vector2(0, 1)
 \tchoices_wrap.add_child(sep2)
 
 \ttabs_row = HBoxContainer.new()
-\ttabs_row.add_theme_constant_override("separation", 8)
+\ttabs_row.add_theme_constant_override("separation", 6)
+\ttabs_row.visible = false
 \tchoices_wrap.add_child(tabs_row)
 
-\tchoices_box = VBoxContainer.new()
+\tchoices_box = GridContainer.new()
+\tchoices_box.columns = 3
 \tchoices_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-\tchoices_box.add_theme_constant_override("separation", 6)
+\tchoices_box.add_theme_constant_override("h_separation", 10)
+\tchoices_box.add_theme_constant_override("v_separation", 8)
 \tchoices_wrap.add_child(choices_box)
+
+\t# Pop-out Portrait overlapping top-left corner (matching EncounterBox.tsx!)
+\tport_frame = PanelContainer.new()
+\tport_frame.position = Vector2(20, -64)
+\tport_frame.size = Vector2(138, 154)
+\tport_frame.custom_minimum_size = Vector2(138, 154)
+\tport_frame.clip_contents = true
+\tport_frame.mouse_filter = Control.MOUSE_FILTER_IGNORE
+\tport_frame.add_theme_stylebox_override("panel", UiTheme.make_style(Color(0.078, 0.067, 0.055, 1.0), Color(0.851, 0.816, 0.741, 1.0), 2, 2, 2, 0))
+\tbox_anchor.add_child(port_frame)
+
+\tport_particles = Control.new()
+\tport_particles.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+\tport_particles.mouse_filter = Control.MOUSE_FILTER_IGNORE
+\tport_particles.draw.connect(_draw_portrait_particles)
+\tport_frame.add_child(port_particles)
+
+\tportrait_rect = TextureRect.new()
+\tportrait_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+\tportrait_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+\tportrait_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+\tportrait_rect.pivot_offset = Vector2(67, 138)
+\tportrait_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+\tport_frame.add_child(portrait_rect)
+
+\t# Flush Top-Edge Crimson Speaker Nameplate Tab ("Tên nv") directly right of popping portrait
+\tvar name_bar := HBoxContainer.new()
+\tname_bar.position = Vector2(170, -32)
+\tname_bar.add_theme_constant_override("separation", 10)
+\tname_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+\tbox_anchor.add_child(name_bar)
+
+\tspeaker_tab = PanelContainer.new()
+\tspeaker_tab.add_theme_stylebox_override("panel", _make_tab_style(UiTheme.COL_CRIMSON, Color(0.851, 0.816, 0.741, 1.0), 2, 16, 5))
+\tname_bar.add_child(speaker_tab)
+
+\tspeaker_label = Label.new()
+\tspeaker_label.add_theme_font_size_override("font_size", 14)
+\tspeaker_label.add_theme_color_override("font_color", UiTheme.COL_PAPER)
+\tspeaker_tab.add_child(speaker_label)
+
+\tmood_label = Label.new()
+\tmood_label.size_flags_vertical = Control.SIZE_SHRINK_END
+\tmood_label.add_theme_font_size_override("font_size", 10)
+\tmood_label.add_theme_color_override("font_color", UiTheme.COL_GOLD)
+\tname_bar.add_child(mood_label)
+
+\t# Flush Top-Right Tabs (Trust + Close [Esc]) sitting right on the top border
+\tvar right_tabs := HBoxContainer.new()
+\tright_tabs.anchor_left = 1.0
+\tright_tabs.anchor_right = 1.0
+\tright_tabs.offset_left = -260
+\tright_tabs.offset_right = -14
+\tright_tabs.offset_top = -31
+\tright_tabs.offset_bottom = 0
+\tright_tabs.alignment = BoxContainer.ALIGNMENT_END
+\tright_tabs.add_theme_constant_override("separation", 8)
+\tbox_anchor.add_child(right_tabs)
+
+\ttrust_tab = PanelContainer.new()
+\ttrust_tab.add_theme_stylebox_override("panel", _make_tab_style(Color(0.078, 0.067, 0.055, 0.98), Color(0.831, 0.608, 0.259, 0.85), 2, 12, 4))
+\ttrust_tab.visible = false
+\tright_tabs.add_child(trust_tab)
+
+\ttrust_label = Label.new()
+\ttrust_label.add_theme_font_size_override("font_size", 12)
+\ttrust_label.add_theme_color_override("font_color", UiTheme.COL_GOLD)
+\ttrust_tab.add_child(trust_label)
+
+\tclose_btn = Button.new()
+\tclose_btn.focus_mode = Control.FOCUS_NONE
+\tclose_btn.text = "Đóng [Esc]"
+\tclose_btn.add_theme_stylebox_override("normal", _make_tab_style(Color(0.078, 0.067, 0.055, 0.98), Color(0.851, 0.816, 0.741, 0.85), 2, 12, 4))
+\tclose_btn.add_theme_stylebox_override("hover", _make_tab_style(Color(0.18, 0.14, 0.11, 1.0), UiTheme.COL_PAPER, 2, 12, 4))
+\tclose_btn.add_theme_stylebox_override("pressed", _make_tab_style(UiTheme.COL_CRIMSON, UiTheme.COL_GOLD_LIGHT, 2, 12, 4))
+\tclose_btn.add_theme_color_override("font_color", UiTheme.COL_MUTED)
+\tclose_btn.add_theme_color_override("font_hover_color", UiTheme.COL_PAPER)
+\tclose_btn.add_theme_font_size_override("font_size", 12)
+\tclose_btn.pressed.connect(_on_close_btn_pressed)
+\tright_tabs.add_child(close_btn)
 
 func _on_close_btn_pressed() -> void:
 \thide_dialogue(true)
@@ -1670,6 +1768,17 @@ func _input(event: InputEvent) -> void:
 \t\t\tif (not _is_all_lines_finished()) or pending_close:
 \t\t\t\tget_viewport().set_input_as_handled()
 \t\t\t\t_advance_text_or_close()
+\t\telif _is_all_lines_finished() and (not pending_close) and str(current_encounter.get("specialMode", "")) == "":
+\t\t\tvar idx: int = -1
+\t\t\tif code == KEY_1: idx = 0
+\t\t\telif code == KEY_2: idx = 1
+\t\t\telif code == KEY_3: idx = 2
+\t\t\telif code == KEY_4: idx = 3
+\t\t\tif idx >= 0 and idx < _visible_choices.size():
+\t\t\t\tvar ch_pick: Dictionary = _visible_choices[idx]
+\t\t\t\tif _check_choice_locked(ch_pick) == "":
+\t\t\t\t\tget_viewport().set_input_as_handled()
+\t\t\t\t\t_on_choice_pressed(ch_pick)
 
 func _current_full_line() -> String:
 \tif line_index >= 0 and line_index < active_lines.size():
@@ -1691,12 +1800,12 @@ func _draw_portrait_particles() -> void:
 \telif current_mood == "tears":
 \t\tpc = Color(0.557, 0.643, 0.722, 0.75)
 \tif not _is_line_finished():
-\t\tvar mouth_h: float = 1.5 + absf(sin(anim_time * 17.5)) * 4.2
-\t\tport_particles.draw_rect(Rect2(48.0, 62.0 - mouth_h * 0.5, 16.0, mouth_h), Color(0.094, 0.086, 0.078, 0.82), true)
+\t\tvar mouth_h: float = 1.5 + absf(sin(anim_time * 17.5)) * 4.5
+\t\tport_particles.draw_rect(Rect2(58.0, 84.0 - mouth_h * 0.5, 18.0, mouth_h), Color(0.094, 0.086, 0.078, 0.82), true)
 \tfor i in range(6):
 \t\tvar t: float = fmod(anim_time * 0.26 + float(i) * 0.17, 1.0)
-\t\tvar px: float = 14.0 + float((i * 23) % 92) - t * 18.0 + sin(anim_time * 1.8 + float(i)) * 6.0
-\t\tvar py: float = 110.0 - t * 106.0
+\t\tvar px: float = 14.0 + float((i * 23) % 108) - t * 18.0 + sin(anim_time * 1.8 + float(i)) * 6.0
+\t\tvar py: float = 146.0 - t * 140.0
 \t\tvar a: float = sin(t * PI) * 0.85
 \t\tport_particles.draw_circle(Vector2(px, py), 1.6 + float(i % 2) * 0.9, Color(pc.r, pc.g, pc.b, a))
 
@@ -1707,8 +1816,8 @@ func _process(delta: float) -> void:
 \tif enter_anim < 1.0:
 \t\tenter_anim = minf(1.0, enter_anim + delta * 3.8)
 \t\tvar ease_t: float = 1.0 - pow(1.0 - enter_anim, 3.0)
-\t\tif panel != null:
-\t\t\tpanel.modulate = Color(1.0, 1.0, 1.0, ease_t)
+\t\tif box_anchor != null:
+\t\t\tbox_anchor.modulate = Color(1.0, 1.0, 1.0, ease_t)
 \tvar speaking_bob: float = (sin(anim_time * 14.0) * -2.0) if (not _is_line_finished()) else 0.0
 \tif portrait_rect != null:
 \t\tif current_mood == "hostile":
@@ -1817,8 +1926,9 @@ func open_encounter(encounter_id: String) -> void:
 \thoist_progress = 0
 \tis_open = true
 \tenter_anim = 0.0
-\tpanel.visible = true
-\tpanel.modulate = Color(1.0, 1.0, 1.0, 0.0)
+\tif box_anchor != null:
+\t\tbox_anchor.visible = true
+\t\tbox_anchor.modulate = Color(1.0, 1.0, 1.0, 0.0)
 \t_render_step(current_step_id, [])
 \tSoundEngine.play_sfx("modal_open")
 
@@ -1827,8 +1937,8 @@ func hide_dialogue(emit_closed: bool = true) -> void:
 \tvar closing_id: String = str(current_encounter.get("id", ""))
 \tis_open = false
 \trally_active = false
-\tif panel != null:
-\t\tpanel.visible = false
+\tif box_anchor != null:
+\t\tbox_anchor.visible = false
 \tif was_open and emit_closed:
 \t\tSoundEngine.play_sfx("modal_close")
 \t\tencounter_closed.emit(closing_id)
@@ -1864,11 +1974,24 @@ func _render_step(step_id: String, override_lines: Array) -> void:
 \ttitle_label.text = GameState.format_text(str(current_encounter.get("title", "")))
 \tsubtitle_label.text = GameState.format_text(str(current_encounter.get("subtitle", "")))
 \tvar is_pers: bool = bool(current_encounter.get("isPersuasion", false))
-\ttrust_label.visible = is_pers
+\tif trust_tab != null:
+\t\ttrust_tab.visible = is_pers
 \tif is_pers:
 \t\ttrust_label.text = "Tin cậy: %d/%d" % [trust_score, int(current_encounter.get("requiredTrust", 5))]
 
 \tcurrent_mood = str(step.get("mood", "neutral"))
+\tif mood_label != null:
+\t\tmood_label.text = _mood_vi(current_mood)
+\tif port_frame != null:
+\t\tvar port_bd: Color = Color(0.851, 0.816, 0.741, 1.0)
+\t\tif current_mood == "hostile":
+\t\t\tport_bd = Color(0.839, 0.204, 0.165, 1.0)
+\t\telif current_mood == "hopeful":
+\t\t\tport_bd = UiTheme.COL_GOLD
+\t\telif current_mood == "tears":
+\t\t\tport_bd = Color(0.557, 0.643, 0.722, 1.0)
+\t\tport_frame.add_theme_stylebox_override("panel", UiTheme.make_style(Color(0.078, 0.067, 0.055, 1.0), port_bd, 2, 2, 2, 0))
+
 \tvar portrait_id: String = str(step.get("portrait", "narrator"))
 \tcurrent_portrait_id = portrait_id
 \tvar tex: Texture2D = UiTheme.load_tex("res://assets/portraits/%s.png" % portrait_id)
@@ -1932,12 +2055,13 @@ func _on_tab_pressed(tab_id: String) -> void:
 func _rebuild_tabs_and_choices() -> void:
 \t_clear_node(tabs_row)
 \t_clear_node(choices_box)
+\t_visible_choices.clear()
 
 \tvar step: Dictionary = _get_step_dict()
 \tvar ch_raw: Variant = step.get("choices", [])
 \tvar all_choices: Array = ch_raw if ch_raw is Array else []
 
-\t# Only render command tabs that actually have >= 1 matching choice (equalized widths)
+\t# Build available command tabs (compact filter tabs ONLY when >1 category and >3 choices, exact EncounterBox.tsx match!)
 \tvar avail_tabs: Array = []
 \tfor t_raw in CMD_TABS:
 \t\tvar td: Dictionary = t_raw
@@ -1959,44 +2083,56 @@ func _rebuild_tabs_and_choices() -> void:
 \tif not valid_filter:
 \t\tcommand_filter = ""
 
-\tfor t_raw_2 in avail_tabs:
-\t\tvar td2: Dictionary = t_raw_2
-\t\tvar tid2: String = str(td2["id"])
-\t\tvar t_btn := Button.new()
-\t\tt_btn.focus_mode = Control.FOCUS_NONE
-\t\tt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-\t\tt_btn.text = "[%s]" % str(td2["label"])
-\t\tUiTheme.style_button(t_btn, "active" if command_filter == tid2 else "ghost", 12)
-\t\tt_btn.pressed.connect(_on_tab_pressed.bind(tid2))
-\t\ttabs_row.add_child(t_btn)
+\tvar show_filter_tabs: bool = avail_tabs.size() > 1 and all_choices.size() > 3
+\ttabs_row.visible = show_filter_tabs
+\tif show_filter_tabs:
+\t\tfor t_raw_2 in avail_tabs:
+\t\t\tvar td2: Dictionary = t_raw_2
+\t\t\tvar tid2: String = str(td2["id"])
+\t\t\tvar t_btn := Button.new()
+\t\t\tt_btn.focus_mode = Control.FOCUS_NONE
+\t\t\tt_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+\t\t\tt_btn.text = "[%s]" % str(td2["label"])
+\t\t\tUiTheme.style_button(t_btn, "active" if command_filter == tid2 else "ghost", 11)
+\t\t\tt_btn.pressed.connect(_on_tab_pressed.bind(tid2))
+\t\t\ttabs_row.add_child(t_btn)
 
-\t# Require clicking a command tab before revealing choices (1:1 Web match!)
-\tif command_filter == "":
-\t\tvar hint := Label.new()
-\t\thint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-\t\thint.add_theme_font_size_override("font_size", 12)
-\t\thint.add_theme_color_override("font_color", UiTheme.COL_MUTED)
-\t\thint.text = "Chọn một nút lệnh bên trên để xem các lựa chọn."
-\t\tchoices_box.add_child(hint)
-\t\treturn
-
+\t# Show choices IMMEDIATELY (no mandatory tab click first!), filtered only if a tab is active
 \tfor ch_raw_2 in all_choices:
 \t\tvar ch: Dictionary = ch_raw_2
 \t\tvar cmd: String = str(ch.get("command", "HANH_DONG"))
-\t\tif cmd != command_filter:
+\t\tif command_filter != "" and cmd != command_filter:
 \t\t\tcontinue
-\t\tvar lbl: String = GameState.format_text(str(ch.get("label", "Chọn")))
-\t\tvar lock_msg: String = _check_choice_locked(ch)
+\t\t_visible_choices.append(ch)
+\tif _visible_choices.is_empty():
+\t\t_visible_choices = all_choices.duplicate()
+
+\tchoices_box.columns = 1 if _visible_choices.size() <= 1 else (2 if _visible_choices.size() == 2 else 3)
+
+\tfor idx in range(_visible_choices.size()):
+\t\tvar ch_d: Dictionary = _visible_choices[idx]
+\t\tvar cmd_d: String = str(ch_d.get("command", "HANH_DONG"))
+\t\tvar lbl: String = GameState.format_text(str(ch_d.get("label", "Chọn")))
+\t\tvar lock_msg: String = _check_choice_locked(ch_d)
 \t\tvar btn := Button.new()
 \t\tbtn.focus_mode = Control.FOCUS_NONE
+\t\tbtn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 \t\tbtn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 \t\tbtn.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-\t\tbtn.text = "[%s] %s" % [_cmd_vi(cmd), lbl]
+\t\tbtn.custom_minimum_size = Vector2(0, 62)
+\t\tbtn.text = "[%d] %s\\n%s" % [idx + 1, _cmd_vi(cmd_d), lbl]
 \t\tif lock_msg != "":
 \t\t\tbtn.text += "\\n" + lock_msg
 \t\t\tbtn.disabled = true
-\t\tUiTheme.style_button(btn, "default", 13)
-\t\tbtn.pressed.connect(_on_choice_pressed.bind(ch))
+\t\tbtn.add_theme_stylebox_override("normal", UiTheme.make_style(Color(0.106, 0.090, 0.078, 0.98), Color(0.918, 0.886, 0.816, 0.45), 2, 12, 9, 0))
+\t\tbtn.add_theme_stylebox_override("hover", UiTheme.make_style(Color(0.28, 0.11, 0.09, 0.98), UiTheme.COL_GOLD, 2, 12, 9, 0))
+\t\tbtn.add_theme_stylebox_override("pressed", UiTheme.make_style(Color(0.45, 0.12, 0.10, 1.0), UiTheme.COL_GOLD_LIGHT, 2, 12, 9, 0))
+\t\tbtn.add_theme_stylebox_override("disabled", UiTheme.make_style(Color(0.082, 0.071, 0.063, 0.65), Color(0.918, 0.886, 0.816, 0.15), 2, 12, 9, 0))
+\t\tbtn.add_theme_color_override("font_color", UiTheme.COL_PAPER)
+\t\tbtn.add_theme_color_override("font_hover_color", UiTheme.COL_GOLD_LIGHT)
+\t\tbtn.add_theme_color_override("font_disabled_color", Color(0.62, 0.58, 0.51, 0.55))
+\t\tbtn.add_theme_font_size_override("font_size", 12)
+\t\tbtn.pressed.connect(_on_choice_pressed.bind(ch_d))
 \t\tchoices_box.add_child(btn)
 
 func _check_choice_locked(ch: Dictionary) -> String:
@@ -2253,6 +2389,10 @@ func _on_choice_pressed(ch: Dictionary) -> void:
 \t\tGameState.leaflets_remaining = 6
 \telif ch_id == "extra_take":
 \t\tGameState.leaflets_remaining = maxi(GameState.leaflets_remaining, 5)
+\telif ch_id == "sq_sabotage_act":
+\t\tGameState.leaflets_remaining = GameState.leaflets_remaining + 1
+\telif ch_id == "sq_food_share":
+\t\tGameState.leaflets_remaining = GameState.leaflets_remaining + 2
 
 \tif ch.has("setFlags") and ch["setFlags"] is Dictionary:
 \t\tGameState.apply_flag_patch(ch["setFlags"])
@@ -2332,6 +2472,10 @@ signal return_title_pressed
 signal route_map_pressed
 signal pause_toggled(paused: bool)
 signal modal_closed
+signal heartbeat_won
+signal heartbeat_failed(reason: Dictionary)
+signal touch_input_changed(vec: Vector2, breath_held: bool)
+signal save_loaded
 
 const UiTheme = preload("res://scripts/ui_theme.gd")
 
@@ -2371,6 +2515,32 @@ var detection_flash: ColorRect = null
 var minimap_wrap: Control = null
 var minimap_canvas: Control = null
 var _minimap_data: Dictionary = {}
+
+# DOORS-style Heartbeat Rhythm Minigame state
+var hb_layer: CanvasLayer = null
+var hb_canvas: Control = null
+var hb_active: bool = false
+var hb_phase: float = 0.0
+var hb_hits: int = 0
+var hb_timer: float = 0.0
+var hb_spawn_accum: float = 0.0
+var hb_beats: Array = []
+var hb_spotter: String = "Lính tuần"
+var hb_feedback: String = "none"
+var hb_feedback_timer: float = 0.0
+const HB_REQUIRED_HITS: int = 4
+const HB_HIT_WINDOW: float = 0.22
+const HB_MAX_TIME: float = 11.5
+
+# Virtual Joystick & Touch controls (shown when GameState.touch_controls_enabled == true)
+var touch_wrap: Control = null
+var joy_pad: Control = null
+var joy_vec: Vector2 = Vector2.ZERO
+var joy_dragging: bool = false
+var touch_breath_btn: Button = null
+var touch_interact_btn: Button = null
+var touch_breath_held: bool = false
+var _last_prompt_text: String = ""
 
 func _ready() -> void:
 \tlayer = 15
@@ -2419,6 +2589,20 @@ func _build_ui() -> void:
 \ttr.add_theme_constant_override("separation", 6)
 \ttr_col.add_child(tr)
 
+\tvar b_route := Button.new()
+\tb_route.focus_mode = Control.FOCUS_NONE
+\tb_route.text = "Lộ trình [M]"
+\tUiTheme.style_button(b_route, "default", 12)
+\tb_route.pressed.connect(_on_route_pressed)
+\ttr.add_child(b_route)
+
+\tvar b_audio := Button.new()
+\tb_audio.focus_mode = Control.FOCUS_NONE
+\tb_audio.text = "Âm thanh"
+\tUiTheme.style_button(b_audio, "default", 12)
+\tb_audio.pressed.connect(open_settings)
+\ttr.add_child(b_audio)
+
 \tvar b_skip := Button.new()
 \tb_skip.focus_mode = Control.FOCUS_NONE
 \tb_skip.text = "Qua map"
@@ -2428,7 +2612,7 @@ func _build_ui() -> void:
 
 \tvar b_pause := Button.new()
 \tb_pause.focus_mode = Control.FOCUS_NONE
-\tb_pause.text = "Tạm dừng"
+\tb_pause.text = "Tạm dừng [Esc]"
 \tUiTheme.style_button(b_pause, "default", 12)
 \tb_pause.pressed.connect(open_pause)
 \ttr.add_child(b_pause)
@@ -2475,15 +2659,15 @@ func _build_ui() -> void:
 \tobjectives_box.add_theme_constant_override("separation", 4)
 \tobj_panel.add_child(objectives_box)
 
-\t# Bottom-left single compact horizontal stance/noise strip (matching HudOverlay.tsx)
+\t# Bottom-left single compact horizontal stance/noise strip (always visible during gameplay!)
 \tstance_bar_panel = PanelContainer.new()
 \tstance_bar_panel.anchor_top = 1.0
 \tstance_bar_panel.anchor_bottom = 1.0
 \tstance_bar_panel.offset_left = 16
-\tstance_bar_panel.offset_top = -48
-\tstance_bar_panel.offset_right = 470
+\tstance_bar_panel.offset_top = -50
+\tstance_bar_panel.offset_right = 500
 \tstance_bar_panel.offset_bottom = -16
-\tstance_bar_panel.add_theme_stylebox_override("panel", UiTheme.make_style(Color(0.043, 0.039, 0.035, 0.88), Color(0.918, 0.886, 0.816, 0.20), 1, 12, 6, 0))
+\tstance_bar_panel.add_theme_stylebox_override("panel", UiTheme.make_style(Color(0.043, 0.039, 0.035, 0.90), Color(0.918, 0.886, 0.816, 0.25), 1, 12, 6, 0))
 \tadd_child(stance_bar_panel)
 \thud_chrome.append(stance_bar_panel)
 
@@ -2494,7 +2678,7 @@ func _build_ui() -> void:
 \tstance_label = Label.new()
 \tstance_label.add_theme_font_size_override("font_size", 11)
 \tstance_label.add_theme_color_override("font_color", Color(0.918, 0.886, 0.816, 0.85))
-\tstance_label.text = "Đi bộ · [Shift]/[Ctrl]"
+\tstance_label.text = "Đi bộ · [Shift]/[Ctrl]/[Q]"
 \tblh.add_child(stance_label)
 
 \tvar bar_sep := Label.new()
@@ -2575,6 +2759,57 @@ func _build_ui() -> void:
 \tprompt_btn.pressed.connect(_on_interact_pressed)
 \tadd_child(prompt_btn)
 
+\t# Virtual Joystick & Touch Action Buttons (Mobile mode matching HudOverlay.tsx)
+\ttouch_wrap = Control.new()
+\ttouch_wrap.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+\ttouch_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+\ttouch_wrap.visible = false
+\tadd_child(touch_wrap)
+\thud_chrome.append(touch_wrap)
+
+\tjoy_pad = Control.new()
+\tjoy_pad.anchor_top = 1.0
+\tjoy_pad.anchor_bottom = 1.0
+\tjoy_pad.offset_left = 20
+\tjoy_pad.offset_right = 136
+\tjoy_pad.offset_top = -172
+\tjoy_pad.offset_bottom = -56
+\tjoy_pad.mouse_filter = Control.MOUSE_FILTER_STOP
+\tjoy_pad.draw.connect(_draw_joystick)
+\tjoy_pad.gui_input.connect(_on_joystick_input)
+\ttouch_wrap.add_child(joy_pad)
+
+\tvar t_btns := VBoxContainer.new()
+\tt_btns.anchor_left = 1.0
+\tt_btns.anchor_right = 1.0
+\tt_btns.anchor_top = 1.0
+\tt_btns.anchor_bottom = 1.0
+\tt_btns.offset_left = -126
+\tt_btns.offset_right = -20
+\tt_btns.offset_top = -168
+\tt_btns.offset_bottom = -56
+\tt_btns.add_theme_constant_override("separation", 10)
+\tt_btns.alignment = BoxContainer.ALIGNMENT_END
+\ttouch_wrap.add_child(t_btns)
+
+\ttouch_breath_btn = Button.new()
+\ttouch_breath_btn.focus_mode = Control.FOCUS_NONE
+\ttouch_breath_btn.custom_minimum_size = Vector2(98, 44)
+\ttouch_breath_btn.text = "Im lặng"
+\tUiTheme.style_button(touch_breath_btn, "default", 13)
+\ttouch_breath_btn.button_down.connect(_on_touch_breath_down)
+\ttouch_breath_btn.button_up.connect(_on_touch_breath_up)
+\tt_btns.add_child(touch_breath_btn)
+
+\ttouch_interact_btn = Button.new()
+\ttouch_interact_btn.focus_mode = Control.FOCUS_NONE
+\ttouch_interact_btn.custom_minimum_size = Vector2(98, 48)
+\ttouch_interact_btn.text = "Chạm"
+\tUiTheme.style_button(touch_interact_btn, "primary", 14)
+\ttouch_interact_btn.disabled = true
+\ttouch_interact_btn.pressed.connect(_on_interact_pressed)
+\tt_btns.add_child(touch_interact_btn)
+
 \t# Toast banner
 \ttoast_panel = PanelContainer.new()
 \ttoast_panel.anchor_left = 0.5
@@ -2636,6 +2871,19 @@ func _build_ui() -> void:
 \tmodal_content.add_theme_constant_override("separation", 8)
 \tm_scroll.add_child(modal_content)
 
+\t# DOORS-style Heartbeat Rhythm Minigame layer (dark crimson vignette + converging golden half-hearts)
+\thb_layer = CanvasLayer.new()
+\thb_layer.layer = 50
+\thb_layer.visible = false
+\tadd_child(hb_layer)
+
+\thb_canvas = Control.new()
+\thb_canvas.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+\thb_canvas.mouse_filter = Control.MOUSE_FILTER_STOP
+\thb_canvas.draw.connect(_draw_heartbeat)
+\thb_canvas.gui_input.connect(_on_hb_gui_input)
+\thb_layer.add_child(hb_canvas)
+
 func _process(delta: float) -> void:
 \tif toast_timer > 0.0:
 \t\ttoast_timer -= delta
@@ -2654,11 +2902,13 @@ func _process(delta: float) -> void:
 \telif not _obj_done_timers.is_empty():
 \t\t_rebuild_objectives_ui()
 \tif detection_flash != null:
-\t\tif _detection_ratio > 0.02 and not encounter_open:
+\t\tif _detection_ratio > 0.02 and not encounter_open and not hb_active:
 \t\t\tdetection_flash.visible = true
 \t\t\tdetection_flash.color = Color(0.839, 0.204, 0.165, clampf(_detection_ratio * 0.28, 0.04, 0.28))
 \t\telse:
 \t\t\tdetection_flash.visible = false
+\tif hb_active:
+\t\t_step_heartbeat(delta)
 
 func _clear_node(node: Node) -> void:
 \tfor c in node.get_children():
@@ -2691,12 +2941,24 @@ func _apply_encounter_open_state() -> void:
 \t\t\t\tbreak
 \t\tobj_panel.visible = (not encounter_open) and (has_vis_obj or not _obj_done_timers.is_empty())
 \tif stance_bar_panel != null:
-\t\tstance_bar_panel.visible = (not encounter_open) and (_room_has_guards() or _silent_hide or _detection_ratio > 0.02)
+\t\tstance_bar_panel.visible = (not encounter_open) and (not GameState.touch_controls_enabled)
 \tif minimap_wrap != null:
-\t\tminimap_wrap.visible = not encounter_open
+\t\tminimap_wrap.visible = (not encounter_open) and (not GameState.touch_controls_enabled)
+\tif touch_wrap != null:
+\t\ttouch_wrap.visible = (not encounter_open) and GameState.touch_controls_enabled
+\tif touch_breath_btn != null:
+\t\tvar r_cur: Dictionary = GameState.get_room(GameState.room_id)
+\t\ttouch_breath_btn.visible = bool(r_cur.get("isNight", true)) and _room_has_guards()
 \tif encounter_open:
 \t\tprompt_btn.visible = false
 \t\ttoast_panel.visible = false
+\t\tif joy_dragging or joy_vec != Vector2.ZERO or touch_breath_held:
+\t\t\tjoy_dragging = false
+\t\t\tjoy_vec = Vector2.ZERO
+\t\t\ttouch_breath_held = false
+\t\t\ttouch_input_changed.emit(Vector2.ZERO, false)
+\t\t\tif joy_pad != null:
+\t\t\t\tjoy_pad.queue_redraw()
 
 func is_modal_open() -> bool:
 \treturn current_modal != ""
@@ -2796,25 +3058,33 @@ func _draw_minimap() -> void:
 \tminimap_canvas.draw_arc(c, rad + 2.0, 0.0, TAU, 48, Color(0.831, 0.608, 0.259, 0.65), 1.5)
 \tif _minimap_data.is_empty():
 \t\treturn
-\tvar rw: float = maxf(1.0, float(_minimap_data.get("rw", 1280.0)))
-\tvar rh: float = maxf(1.0, float(_minimap_data.get("rh", 720.0)))
 \tvar ppos_v: Variant = _minimap_data.get("player", Vector2.ZERO)
 \tvar ppos: Vector2 = ppos_v if ppos_v is Vector2 else Vector2.ZERO
 \tvar facing_v: Variant = _minimap_data.get("facing", Vector2(0, 1))
 \tvar facing: Vector2 = facing_v if facing_v is Vector2 else Vector2(0, 1)
-\tvar cell: float = float(_minimap_data.get("cell", 32.0))
-\tvar sc: float = (rad * 2.0 - 8.0) / maxf(rw, rh)
-\tvar ox: float = c.x - (rw * 0.5) * sc
-\tvar oy: float = c.y - (rh * 0.5) * sc
 \tvar sight_world_r: float = float(_minimap_data.get("sight_r", 260.0))
 \tvar is_night_mm: bool = bool(_minimap_data.get("is_night", true))
 \tvar mm_scale: float = 0.145
 \tvar live_r: float = minf(rad - 2.0, sight_world_r * mm_scale)
-\tminimap_canvas.draw_circle(c, live_r, Color(0.14, 0.12, 0.10, 0.94) if is_night_mm else Color(0.30, 0.26, 0.20, 0.94))
+\t# Live-only sight circle (outside stays pitch black immediately upon leaving!)
+\tminimap_canvas.draw_circle(c, live_r, Color(0.14, 0.12, 0.10, 0.96) if is_night_mm else Color(0.30, 0.26, 0.20, 0.96))
+\tvar waters_v: Variant = _minimap_data.get("waters", [])
+\tif waters_v is Array:
+\t\tfor wr_v in waters_v:
+\t\t\tif wr_v is Rect2:
+\t\t\t\tvar wr: Rect2 = wr_v
+\t\t\t\tvar wc_w: Vector2 = wr.get_center()
+\t\t\t\tif wc_w.distance_to(ppos) <= sight_world_r + maxf(wr.size.x, wr.size.y) * 0.5:
+\t\t\t\t\tvar wrx: float = c.x + (wr.position.x - ppos.x) * mm_scale
+\t\t\t\t\tvar wry: float = c.y + (wr.position.y - ppos.y) * mm_scale
+\t\t\t\t\tvar wrc := Vector2(wrx + wr.size.x * mm_scale * 0.5, wry + wr.size.y * mm_scale * 0.5)
+\t\t\t\t\tif wrc.distance_to(c) <= live_r + 6.0:
+\t\t\t\t\t\tminimap_canvas.draw_rect(Rect2(wrx, wry, maxf(2.0, wr.size.x * mm_scale), maxf(2.0, wr.size.y * mm_scale)), Color(0.18, 0.36, 0.48, 0.85), true)
 \tvar walls_v: Variant = _minimap_data.get("walls", [])
 \tif walls_v is Array:
-\t\tfor w in walls_v:
-\t\t\tif w is Rect2:
+\t\tfor w_v in walls_v:
+\t\t\tif w_v is Rect2:
+\t\t\t\tvar w: Rect2 = w_v
 \t\t\t\tvar wc: Vector2 = w.get_center()
 \t\t\t\tif wc.distance_to(ppos) <= sight_world_r + maxf(w.size.x, w.size.y) * 0.5:
 \t\t\t\t\tvar rx: float = c.x + (w.position.x - ppos.x) * mm_scale
@@ -2824,25 +3094,39 @@ func _draw_minimap() -> void:
 \t\t\t\t\tvar mpw := Vector2(rx + rw_s * 0.5, ry + rh_s * 0.5)
 \t\t\t\t\tif mpw.distance_to(c) <= live_r + 4.0:
 \t\t\t\t\t\tminimap_canvas.draw_rect(Rect2(rx, ry, rw_s, rh_s), Color(0.55, 0.49, 0.42, 0.92), true)
+\tvar distracts_v: Variant = _minimap_data.get("distracts", [])
+\tif distracts_v is Array:
+\t\tfor dpos_v in distracts_v:
+\t\t\tif dpos_v is Vector2 and dpos_v.distance_to(ppos) <= sight_world_r:
+\t\t\t\tvar mpd := Vector2(c.x + (dpos_v.x - ppos.x) * mm_scale, c.y + (dpos_v.y - ppos.y) * mm_scale)
+\t\t\t\tif mpd.distance_to(c) <= live_r:
+\t\t\t\t\tminimap_canvas.draw_circle(mpd, 2.2, Color(0.75, 0.80, 0.84, 0.90))
 \tvar guards_v: Variant = _minimap_data.get("guards", [])
 \tif guards_v is Array:
 \t\tfor gpos_v in guards_v:
-\t\t\tif gpos_v is Vector2:
-\t\t\t\tif gpos_v.distance_to(ppos) <= sight_world_r:
-\t\t\t\t\tvar mpg := Vector2(c.x + (gpos_v.x - ppos.x) * mm_scale, c.y + (gpos_v.y - ppos.y) * mm_scale)
-\t\t\t\t\tif mpg.distance_to(c) <= live_r:
-\t\t\t\t\t\tminimap_canvas.draw_circle(mpg, 2.8, UiTheme.COL_CRIMSON_LIGHT)
-\tminimap_canvas.draw_arc(c, live_r, 0.0, TAU, 48, Color(0.831, 0.608, 0.259, 0.40) if is_night_mm else Color(0.92, 0.89, 0.82, 0.30), 1.2)
+\t\t\tif gpos_v is Vector2 and gpos_v.distance_to(ppos) <= sight_world_r:
+\t\t\t\tvar mpg := Vector2(c.x + (gpos_v.x - ppos.x) * mm_scale, c.y + (gpos_v.y - ppos.y) * mm_scale)
+\t\t\t\tif mpg.distance_to(c) <= live_r:
+\t\t\t\t\tminimap_canvas.draw_circle(mpg, 2.8, UiTheme.COL_CRIMSON_LIGHT)
+\t# Secret cipher door ping when solved
+\tvar secret_v: Variant = _minimap_data.get("secret_ping", Vector2(-1, -1))
+\tif secret_v is Vector2 and secret_v.x >= 0.0:
+\t\tvar mps := Vector2(c.x + (secret_v.x - ppos.x) * mm_scale, c.y + (secret_v.y - ppos.y) * mm_scale)
+\t\tif mps.distance_to(c) > rad - 6.0:
+\t\t\tmps = c + (mps - c).normalized() * (rad - 6.0)
+\t\tminimap_canvas.draw_arc(mps, 4.5 + sin(Time.get_ticks_msec() * 0.008) * 1.5, 0.0, TAU, 16, UiTheme.COL_GOLD_LIGHT, 1.3)
+\t\tminimap_canvas.draw_circle(mps, 2.4, Color(0.95, 0.82, 0.35, 1.0))
+\tminimap_canvas.draw_arc(c, live_r, 0.0, TAU, 48, Color(0.831, 0.608, 0.259, 0.44) if is_night_mm else Color(0.92, 0.89, 0.82, 0.32), 1.2)
+\t# Objective dot (player-relative direction clamped to minimap rim)
 \tvar obj_v: Variant = _minimap_data.get("obj", Vector2(-1, -1))
 \tif obj_v is Vector2 and obj_v.x >= 0.0:
-\t\tvar mpo := Vector2(ox + obj_v.x * sc, oy + obj_v.y * sc)
+\t\tvar mpo := Vector2(c.x + (obj_v.x - ppos.x) * mm_scale, c.y + (obj_v.y - ppos.y) * mm_scale)
 \t\tif mpo.distance_to(c) > rad - 5.0:
 \t\t\tmpo = c + (mpo - c).normalized() * (rad - 6.0)
 \t\tminimap_canvas.draw_circle(mpo, 3.0, UiTheme.COL_GOLD_LIGHT)
-\tvar mpp := Vector2(ox + ppos.x * sc, oy + ppos.y * sc)
-\tif mpp.distance_to(c) <= rad - 2.0:
-\t\tminimap_canvas.draw_line(mpp, mpp + facing.normalized() * 8.0, Color(0.96, 0.88, 0.65, 0.72), 1.4)
-\t\tminimap_canvas.draw_circle(mpp, 2.8, UiTheme.COL_PAPER)
+\t# Player dot dead-center inside their live sight circle
+\tminimap_canvas.draw_line(c, c + facing.normalized() * 8.5, Color(0.96, 0.88, 0.65, 0.82), 1.6)
+\tminimap_canvas.draw_circle(c, 3.0, UiTheme.COL_PAPER)
 \tfor fade_i in range(4):
 \t\tvar fr: float = lerpf(rad * 0.74, rad - 1.0, float(fade_i) / 3.0)
 \t\tvar fa: float = lerpf(0.10, 0.72, float(fade_i) / 3.0)
@@ -2899,11 +3183,75 @@ func update_pasting(label: String, progress: float) -> void:
 \t\tpaste_bar.value = progress
 
 func set_prompt(text: String) -> void:
+\t_last_prompt_text = text
+\tif touch_interact_btn != null:
+\t\ttouch_interact_btn.disabled = (text == "" or paste_panel.visible or encounter_open)
 \tif text == "" or paste_panel.visible or encounter_open:
 \t\tprompt_btn.visible = false
 \telse:
-\t\tprompt_btn.text = "[Click / Z] " + text
+\t\tprompt_btn.text = ("[Chạm] " if GameState.touch_controls_enabled else "[Click / Z] ") + text
 \t\tprompt_btn.visible = true
+
+func _draw_joystick() -> void:
+\tif joy_pad == null:
+\t\treturn
+\tvar c: Vector2 = joy_pad.size * 0.5
+\tvar outer_r: float = minf(joy_pad.size.x, joy_pad.size.y) * 0.46
+\tjoy_pad.draw_circle(c, outer_r, Color(0.043, 0.039, 0.035, 0.62))
+\tjoy_pad.draw_arc(c, outer_r, 0.0, TAU, 36, Color(0.918, 0.886, 0.816, 0.42), 2.0)
+\tvar knob_pos: Vector2 = c + joy_vec * (outer_r * 0.62)
+\tjoy_pad.draw_circle(knob_pos, 22.0, Color(0.722, 0.145, 0.118, 0.86))
+\tjoy_pad.draw_arc(knob_pos, 22.0, 0.0, TAU, 28, UiTheme.COL_PAPER, 1.5)
+
+func _update_joystick_from_pos(local_pos: Vector2) -> void:
+\tif joy_pad == null:
+\t\treturn
+\tvar c: Vector2 = joy_pad.size * 0.5
+\tvar max_r: float = maxf(1.0, minf(joy_pad.size.x, joy_pad.size.y) * 0.36)
+\tvar delta_v: Vector2 = local_pos - c
+\tif delta_v.length() > max_r:
+\t\tdelta_v = delta_v.normalized() * max_r
+\tjoy_vec = delta_v / max_r
+\tjoy_pad.queue_redraw()
+\ttouch_input_changed.emit(joy_vec, touch_breath_held)
+
+func _on_joystick_input(event: InputEvent) -> void:
+\tif event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT:
+\t\tif event.pressed:
+\t\t\tjoy_dragging = true
+\t\t\t_update_joystick_from_pos(event.position)
+\t\telse:
+\t\t\tjoy_dragging = false
+\t\t\tjoy_vec = Vector2.ZERO
+\t\t\tif joy_pad != null:
+\t\t\t\tjoy_pad.queue_redraw()
+\t\t\ttouch_input_changed.emit(Vector2.ZERO, touch_breath_held)
+\telif event is InputEventMouseMotion and joy_dragging:
+\t\t_update_joystick_from_pos(event.position)
+\telif event is InputEventScreenTouch:
+\t\tif event.pressed:
+\t\t\tjoy_dragging = true
+\t\t\t_update_joystick_from_pos(event.position)
+\t\telse:
+\t\t\tjoy_dragging = false
+\t\t\tjoy_vec = Vector2.ZERO
+\t\t\tif joy_pad != null:
+\t\t\t\tjoy_pad.queue_redraw()
+\t\t\ttouch_input_changed.emit(Vector2.ZERO, touch_breath_held)
+\telif event is InputEventScreenDrag and joy_dragging:
+\t\t_update_joystick_from_pos(event.position)
+
+func _on_touch_breath_down() -> void:
+\ttouch_breath_held = true
+\tif touch_breath_btn != null:
+\t\tUiTheme.style_button(touch_breath_btn, "primary", 13)
+\ttouch_input_changed.emit(joy_vec, true)
+
+func _on_touch_breath_up() -> void:
+\ttouch_breath_held = false
+\tif touch_breath_btn != null:
+\t\tUiTheme.style_button(touch_breath_btn, "default", 13)
+\ttouch_input_changed.emit(joy_vec, false)
 
 func show_toast(msg: String) -> void:
 \tif encounter_open:
@@ -2950,6 +3298,7 @@ func _on_slot_pressed(mode: String, slot: int) -> void:
 \telse:
 \t\tif GameState.load_game(slot):
 \t\t\tSoundEngine.play_sfx("save_chime")
+\t\t\tsave_loaded.emit()
 \t\t\tclose_modal()
 
 func _on_archive_tab(tab_name: String) -> void:
@@ -3009,6 +3358,14 @@ func _on_whisper_vol_changed(v: float, lbl: Label) -> void:
 \tif is_instance_valid(lbl):
 \t\tlbl.text = "Tiếng thầm hội thoại: %d%%" % int(round(v * 100.0))
 \tGameState.save_settings()
+
+func _on_device_toggled() -> void:
+\tGameState.touch_controls_enabled = not GameState.touch_controls_enabled
+\tGameState.device_selected = true
+\tGameState.save_settings()
+\tSoundEngine.play_sfx("tab_switch")
+\t_apply_encounter_open_state()
+\topen_settings()
 
 func _on_pause_route_map() -> void:
 \tSoundEngine.play_sfx("ui_click")
@@ -3169,6 +3526,21 @@ func open_settings() -> void:
 \t\tob.pressed.connect(_on_text_speed_changed.bind(str(opt["k"])))
 \t\tsp_row.add_child(ob)
 
+\tvar dev_row := HBoxContainer.new()
+\tdev_row.add_theme_constant_override("separation", 10)
+\tmodal_content.add_child(dev_row)
+\tvar dev_l := Label.new()
+\tdev_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+\tdev_l.text = "Thiết bị điều khiển (Joystick ảo):"
+\tdev_l.add_theme_color_override("font_color", UiTheme.COL_PAPER)
+\tdev_row.add_child(dev_l)
+\tvar dev_btn := Button.new()
+\tdev_btn.focus_mode = Control.FOCUS_NONE
+\tdev_btn.text = "Mobile (Cảm ứng)" if GameState.touch_controls_enabled else "PC (Bàn phím)"
+\tUiTheme.style_button(dev_btn, "gold" if GameState.touch_controls_enabled else "default", 12)
+\tdev_btn.pressed.connect(_on_device_toggled)
+\tdev_row.add_child(dev_btn)
+
 func open_credits() -> void:
 \t_open_modal("credits", "Lời Cảm Ơn")
 \tvar txt := Label.new()
@@ -3291,6 +3663,200 @@ func open_inventory() -> void:
 
 func open_route_map() -> void:
 \troute_map_pressed.emit()
+
+func start_heartbeat_duel(spotter_label: String) -> void:
+\thb_active = true
+\thb_spotter = spotter_label if spotter_label != "" else "Lính tuần"
+\thb_hits = 0
+\thb_timer = HB_MAX_TIME
+\thb_phase = 0.0
+\thb_spawn_accum = 0.0
+\thb_feedback = "none"
+\thb_feedback_timer = 0.0
+\thb_beats = [
+\t\t{"side": "L", "progress": 0.12},
+\t\t{"side": "R", "progress": -0.46},
+\t]
+\tif hb_layer != null:
+\t\thb_layer.visible = true
+\tif hb_canvas != null:
+\t\thb_canvas.queue_redraw()
+\tSoundEngine.play_sfx("alert")
+
+func stop_heartbeat_duel() -> void:
+\thb_active = false
+\thb_beats = []
+\tif hb_layer != null:
+\t\thb_layer.visible = false
+
+func _fail_heartbeat(detail: String) -> void:
+\tvar spot: String = hb_spotter
+\tstop_heartbeat_duel()
+\tSoundEngine.play_sfx("alert")
+\theartbeat_failed.emit({
+\t\t"title": "Nhịp tim mất kiểm soát!",
+\t\t"detail": detail,
+\t\t"historicalNote": "Trong đêm giới nghiêm Hà Nội tháng 7/1945, chỉ một khoảnh khắc hoảng loạn trước ánh đèn pin cũng đủ khiến toàn bộ đường dây bị lộ.",
+\t\t"hint": "Quan sát nửa trái tim vàng trượt vào tâm: bấm Q / Chuột trái cho bên TRÁI, E / Chuột phải cho bên PHẢI.",
+\t\t"spotter": spot,
+\t\t"restartFromBeginning": true,
+\t})
+
+func handle_heartbeat_side(side: String) -> void:
+\tif not hb_active or hb_beats.is_empty():
+\t\treturn
+\tvar head: Dictionary = hb_beats[0]
+\tvar expected: String = str(head.get("side", "L"))
+\tvar prog: float = float(head.get("progress", 0.0))
+\tif side == expected and absf(prog - 1.0) <= HB_HIT_WINDOW:
+\t\tSoundEngine.play_sfx("heartbeat")
+\t\thb_hits += 1
+\t\thb_beats.pop_front()
+\t\thb_feedback = "hit"
+\t\thb_feedback_timer = 0.25
+\t\tif hb_hits >= HB_REQUIRED_HITS:
+\t\t\tstop_heartbeat_duel()
+\t\t\tSoundEngine.play_sfx("stamp_success")
+\t\t\theartbeat_won.emit()
+\t\t\treturn
+\t\tif hb_beats.size() < 2:
+\t\t\tvar last_b: Dictionary = hb_beats[hb_beats.size() - 1] if not hb_beats.is_empty() else {"side": side, "progress": 0.6}
+\t\t\tvar next_side: String = "R" if str(last_b.get("side", "L")) == "L" else "L"
+\t\t\tvar next_prog: float = minf(0.0, float(last_b.get("progress", 0.6)) - 0.56)
+\t\t\thb_beats.append({"side": next_side, "progress": next_prog})
+\telse:
+\t\t_fail_heartbeat("⚠️ Bấm lệch nhịp tim hoặc sai bên trước đèn pin của %s! Hành trình phải làm lại từ đầu." % hb_spotter)
+
+func _step_heartbeat(delta: float) -> void:
+\thb_phase = fmod(hb_phase + delta * 1.15, 1.0)
+\thb_timer = maxf(0.0, hb_timer - delta)
+\tif hb_feedback_timer > 0.0:
+\t\thb_feedback_timer -= delta
+\t\tif hb_feedback_timer <= 0.0:
+\t\t\thb_feedback = "none"
+\tvar spd: float = 0.68 + float(hb_hits) * 0.06
+\tfor b in hb_beats:
+\t\tif b is Dictionary:
+\t\t\tb["progress"] = float(b.get("progress", 0.0)) + delta * spd
+\tif not hb_beats.is_empty():
+\t\tvar front: Dictionary = hb_beats[0]
+\t\tif float(front.get("progress", 0.0)) > 1.24:
+\t\t\t_fail_heartbeat("⚠️ Không kịp bấm đúng nhịp tim trước %s! Hành trình phải làm lại từ đầu." % hb_spotter)
+\t\t\treturn
+\tif hb_timer <= 0.0:
+\t\t_fail_heartbeat("⚠️ Hết thời gian trấn tĩnh nhịp tim trước %s! Hành trình phải làm lại từ đầu." % hb_spotter)
+\t\treturn
+\thb_spawn_accum += delta
+\tif hb_beats.size() < 3 and hb_spawn_accum > 0.72:
+\t\thb_spawn_accum = 0.0
+\t\tvar last_d: Dictionary = hb_beats[hb_beats.size() - 1] if not hb_beats.is_empty() else {"side": "L", "progress": 0.4}
+\t\tvar ns: String = "R" if str(last_d.get("side", "L")) == "L" else "L"
+\t\tvar np: float = minf(-0.1, float(last_d.get("progress", 0.4)) - 0.58)
+\t\thb_beats.append({"side": ns, "progress": np})
+\tif hb_canvas != null:
+\t\thb_canvas.queue_redraw()
+
+func _input(event: InputEvent) -> void:
+\tif not hb_active:
+\t\treturn
+\tif event is InputEventKey and event.pressed and not event.echo:
+\t\tvar code: Key = event.physical_keycode
+\t\tif code == KEY_Q:
+\t\t\tget_viewport().set_input_as_handled()
+\t\t\thandle_heartbeat_side("L")
+\t\telif code == KEY_E:
+\t\t\tget_viewport().set_input_as_handled()
+\t\t\thandle_heartbeat_side("R")
+
+func _on_hb_gui_input(event: InputEvent) -> void:
+\tif not hb_active:
+\t\treturn
+\tif event is InputEventMouseButton and event.pressed:
+\t\tif event.button_index == MOUSE_BUTTON_LEFT:
+\t\t\thandle_heartbeat_side("L")
+\t\telif event.button_index == MOUSE_BUTTON_RIGHT:
+\t\t\thandle_heartbeat_side("R")
+
+func _draw_heart_shape(canvas: Control, center: Vector2, sz: float, col: Color, outline: Color, lw: float = 2.0) -> void:
+\tvar pts := PackedVector2Array()
+\tfor i in range(28):
+\t\tvar t: float = TAU * float(i) / 28.0
+\t\tvar hx: float = 16.0 * pow(sin(t), 3.0)
+\t\tvar hy: float = -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t))
+\t\tpts.append(center + Vector2(hx, hy) * (sz / 17.0))
+\tcanvas.draw_colored_polygon(pts, col)
+\tpts.append(pts[0])
+\tcanvas.draw_polyline(pts, outline, lw, true)
+
+func _draw_half_heart(canvas: Control, center: Vector2, sz: float, side: String, col: Color, lw: float = 3.5) -> void:
+\tvar pts := PackedVector2Array()
+\tvar dir: float = -1.0 if side == "L" else 1.0
+\tfor i in range(15):
+\t\tvar t: float = PI * float(i) / 14.0
+\t\tvar hx: float = 16.0 * pow(sin(t), 3.0) * dir
+\t\tvar hy: float = -(13.0 * cos(t) - 5.0 * cos(2.0 * t) - 2.0 * cos(3.0 * t) - cos(4.0 * t))
+\t\tpts.append(center + Vector2(hx, hy) * (sz / 17.0))
+\tcanvas.draw_polyline(pts, col, lw, true)
+
+func _draw_heartbeat() -> void:
+\tif hb_canvas == null or not hb_active:
+\t\treturn
+\tvar w: float = hb_canvas.size.x
+\tvar h: float = hb_canvas.size.y
+\tvar cx: float = w * 0.5
+\tvar font: Font = ThemeDB.fallback_font
+\t# Dark crimson wood-grain vignette + vertical red streak (matching DOORS reference)
+\thb_canvas.draw_rect(Rect2(0, 0, w, h), Color(0.075, 0.015, 0.015, 0.94), true)
+\thb_canvas.draw_rect(Rect2(cx - 8.0, 0.0, 16.0, h), Color(0.55, 0.08, 0.08, 0.28), true)
+\tfor i in range(0, int(w), 48):
+\t\thb_canvas.draw_line(Vector2(float(i), 0), Vector2(float(i), h), Color(0.20, 0.04, 0.04, 0.14), 2.0)
+
+\t# Progress dots (top right)
+\tfor di in range(HB_REQUIRED_HITS):
+\t\tvar dx: float = w - 28.0 - float(HB_REQUIRED_HITS - 1 - di) * 20.0
+\t\tvar hit_done: bool = di < hb_hits
+\t\thb_canvas.draw_circle(Vector2(dx, 32.0), 6.0, Color(0.95, 0.85, 0.58, 1.0) if hit_done else Color(0.4, 0.2, 0.2, 0.6))
+
+\t# Translucent pulsing top heart
+\tvar top_pulse: float = 1.0 + sin(hb_phase * TAU) * 0.12
+\t_draw_heart_shape(hb_canvas, Vector2(cx, h * 0.26), 40.0 * top_pulse, Color(0.52, 0.18, 0.18, 0.32), Color(0.85, 0.72, 0.72, 0.55), 2.0)
+
+\t# Blue-white mouse icon with active L/R button highlight + OR Q/E
+\tvar next_side: String = "L"
+\tif not hb_beats.is_empty():
+\t\tnext_side = str(hb_beats[0].get("side", "L"))
+\tvar my: float = h * 0.49
+\tvar mw: float = 46.0
+\tvar mh: float = 68.0
+\tvar mr := Rect2(cx - mw * 0.5, my - mh * 0.5, mw, mh)
+\thb_canvas.draw_rect(mr, Color(0.14, 0.18, 0.22, 0.45), true)
+\tif next_side == "L":
+\t\thb_canvas.draw_rect(Rect2(mr.position.x + 2, mr.position.y + 2, mw * 0.5 - 3, mh * 0.42), Color(0.76, 0.88, 0.98, 0.82), true)
+\telse:
+\t\thb_canvas.draw_rect(Rect2(cx + 1, mr.position.y + 2, mw * 0.5 - 3, mh * 0.42), Color(0.76, 0.88, 0.98, 0.82), true)
+\thb_canvas.draw_rect(mr, Color(0.78, 0.89, 0.98, 0.92), false, 3.0)
+\thb_canvas.draw_line(Vector2(cx, mr.position.y), Vector2(cx, mr.position.y + mh * 0.44), Color(0.78, 0.89, 0.98, 0.92), 2.5)
+\thb_canvas.draw_line(Vector2(mr.position.x, mr.position.y + mh * 0.44), Vector2(mr.end.x, mr.position.y + mh * 0.44), Color(0.78, 0.89, 0.98, 0.92), 2.5)
+\thb_canvas.draw_string(font, Vector2(cx - 80.0, my + mh * 0.5 + 24.0), "OR Q/E", HORIZONTAL_ALIGNMENT_CENTER, 160.0, 16, Color(0.84, 0.91, 0.98, 0.92))
+
+\t# Bottom golden-cream target heart
+\tvar target_y: float = h * 0.77
+\tvar t_col := Color(0.95, 0.88, 0.66, 0.38) if hb_feedback != "hit" else Color(1.0, 0.96, 0.78, 0.75)
+\t_draw_heart_shape(hb_canvas, Vector2(cx, target_y), 46.0, t_col, Color(0.97, 0.91, 0.72, 0.96), 3.0)
+
+\t# Converging golden-cream left/right half-heart crescents
+\tvar span: float = minf(w * 0.42, 340.0)
+\tfor b_raw in hb_beats:
+\t\tif b_raw is Dictionary:
+\t\t\tvar bs: String = str(b_raw.get("side", "L"))
+\t\t\tvar bp: float = float(b_raw.get("progress", 0.0))
+\t\t\tvar off: float = (1.0 - bp) * span
+\t\t\tvar bx: float = (cx - off) if bs == "L" else (cx + off)
+\t\t\tvar alpha: float = clampf(1.2 - absf(1.0 - bp), 0.15, 1.0)
+\t\t\t_draw_half_heart(hb_canvas, Vector2(bx, target_y), 46.0, bs, Color(0.98, 0.91, 0.68, alpha), 4.0)
+
+\t# Subtle spotter caption
+\thb_canvas.draw_string(font, Vector2(0.0, 38.0), "Bị %s soi đèn! Trấn tĩnh nhịp tim (%d/%d)" % [hb_spotter, hb_hits, HB_REQUIRED_HITS], HORIZONTAL_ALIGNMENT_CENTER, w, 14, Color(0.95, 0.88, 0.74, 0.90))
 `;
 }
 
